@@ -1,0 +1,41 @@
+name: CI
+
+"on":
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: CSS, Go and browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tooling/ui/package-lock.json
+      - name: Verify generated Tailwind stylesheet
+        run: |
+          npm ci --prefix tooling/ui
+          npm run --prefix tooling/ui build
+          git diff --exit-code -- web/assets/app.css
+      - name: Run Go and Chrome tests
+        env:
+          EGRESSGUARD_BROWSER_TEST: '1'
+          BROWSER_BIN: /usr/bin/google-chrome
+        run: |
+          go test -race -count=1 ./...
+          go vet ./...
