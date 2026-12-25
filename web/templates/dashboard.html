@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EgressGuard · Policy manager</title>
+  {{template "assets"}}
+  <script src="/assets/dashboard.js" defer></script>
+</head>
+<body data-initial-view="{{.View}}" class="lg:grid lg:min-h-screen lg:grid-cols-[15rem_minmax(0,1fr)]">
+  <aside class="flex flex-col bg-rail text-white lg:sticky lg:top-0 lg:h-screen">
+    <div class="flex items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:py-6">
+      <a href="#overview" class="flex shrink-0 items-center gap-3 text-lg font-semibold tracking-tight">{{template "mark"}} EgressGuard</a>
+      <div class="lg:hidden">{{template "theme"}}</div>
+    </div>
+    <nav class="grid grid-cols-4 gap-1 px-3 pb-3 sm:px-6 lg:grid-cols-1 lg:gap-1.5 lg:px-4" aria-label="Workspace">
+      <a class="nav-link" data-nav="overview" href="#overview" aria-current="page">{{template "icon" "overview"}} Overview</a>
+      <a class="nav-link" data-nav="nodes" href="#nodes">{{template "icon" "nodes"}} Nodes</a>
+      <a class="nav-link" data-nav="domains" href="#domains">{{template "icon" "domains"}} Domains</a>
+      <a class="nav-link" data-nav="addresses" href="#addresses">{{template "icon" "addresses"}} IP addresses</a>
+    </nav>
+    <div class="mt-auto hidden border-t border-white/10 p-4 lg:grid lg:gap-3">
+      {{template "theme"}}
+      {{template "signout" .CSRF}}
+    </div>
+  </aside>
+
+  <main class="mx-auto grid w-full max-w-[96rem] content-start gap-5 px-4 pb-8 pt-5 sm:px-6 lg:px-8 lg:pt-7">
+    <header class="flex items-center justify-between">
+      <p class="text-sm font-semibold text-muted">Policy manager <span aria-hidden="true" class="mx-1.5">/</span> <span class="text-ink" data-view-title>Overview</span></p>
+      <div class="lg:hidden">{{template "signout" .CSRF}}</div>
+    </header>
+
+    {{if .Notice}}{{if not .Key}}<p class="rounded-xl border border-warning bg-warning-soft px-4 py-3 text-sm font-medium text-warning" role="status">{{.Notice}}</p>{{end}}{{end}}
+
+    <section id="overview" data-view="overview" aria-labelledby="overview-title" class="grid gap-4">
+      <div class="hero flex flex-wrap items-end justify-between gap-5">
+        <div>
+          <h1 id="overview-title" class="text-3xl font-semibold tracking-tight sm:text-4xl">Policy overview</h1>
+          <div class="mt-4 flex flex-wrap items-center gap-2 text-sm text-[#e2dafa]">
+            {{template "status" (applyStatus true .Local.Error .Local.Revision .Revision)}}
+            <span>Central firewall</span>
+            <span class="rounded-md border border-white/20 px-2 py-1 text-xs">Revision {{template "revision" .Revision}}</span>
+          </div>
+        </div>
+        <a class="button border-white/25 bg-white/10 text-white hover:bg-white/20" href="#nodes">{{template "icon" "nodes"}} Open nodes</a>
+      </div>
+      <div class="grid grid-cols-3 gap-2.5 sm:gap-4">
+        <a class="panel flex min-w-0 items-start gap-3 p-3 hover:border-accent sm:p-4" href="#domains"><span class="hidden rounded-lg bg-accent-soft p-2 text-accent sm:block">{{template "icon" "domains"}}</span><span class="min-w-0"><span class="block text-xs font-medium text-muted">Domains</span><strong class="mt-1 block text-2xl font-semibold tabular-nums">{{len .Domains}}</strong></span></a>
+        <a class="panel flex min-w-0 items-start gap-3 p-3 hover:border-accent sm:p-4" href="#addresses"><span class="hidden rounded-lg bg-success-soft p-2 text-success sm:block">{{template "icon" "addresses"}}</span><span class="min-w-0"><span class="block text-xs font-medium text-muted">Blocked IPs</span><strong class="mt-1 block text-2xl font-semibold tabular-nums">{{.BlockedCount}}</strong></span></a>
+        <a class="panel flex min-w-0 items-start gap-3 p-3 hover:border-accent sm:p-4" href="#nodes"><span class="hidden rounded-lg bg-warning-soft p-2 text-warning sm:block">{{template "icon" "nodes"}}</span><span class="min-w-0"><span class="block text-xs font-medium text-muted">Remote nodes</span><strong class="mt-1 block text-2xl font-semibold tabular-nums">{{len .Nodes}}</strong></span></a>
+      </div>
+    </section>
+
+    <section id="nodes" data-view="overview nodes" class="panel" aria-labelledby="nodes-title">
+      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
+        <div><h2 id="nodes-title" class="text-xl font-semibold tracking-tight">Nodes</h2><p class="mt-1 text-sm text-muted">Policy delivery and firewall status</p></div>
+        <button class="button button-primary" type="button" data-open-dialog="node-dialog">{{template "icon" "plus"}} Add node</button>
+      </header>
+      <div class="flex flex-wrap gap-2 p-4 sm:p-5" data-filter="nodes">
+        <label class="min-w-40 flex-1 sm:max-w-xs"><span class="sr-only">Search nodes</span><input class="input" type="search" data-search placeholder="Search nodes"></label>
+        <label><span class="sr-only">Filter by status</span><select class="input" data-status-filter><option value="">All statuses</option><option>Applied</option><option>Pending</option><option>Error</option><option>Revoked</option></select></label>
+      </div>
+      <table class="inventory w-full" aria-label="Policy status by node">
+        <thead><tr><th scope="col">Node</th><th scope="col">Status</th><th scope="col">Last request</th><th scope="col">Last applied</th><th scope="col">Revision</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          {{$localStatus := applyStatus true .Local.Error .Local.Revision .Revision}}
+          <tr class="bg-accent-soft/45" data-row data-label="Central (local)" data-status="{{$localStatus}}">
+            <th scope="row" class="card-heading"><span class="block font-semibold">Central (local)</span><span class="block text-xs font-normal text-muted">Local firewall</span>{{if .Local.Error}}<p class="mt-1 text-xs font-normal wrap-anywhere text-danger">{{.Local.Error}}</p>{{end}}</th>
+            <td><span class="cell-label">Status</span>{{template "status" $localStatus}}</td>
+            <td><span class="cell-label">Last request</span><span class="text-xs text-muted">—</span></td>
+            <td><span class="cell-label">Last applied</span><span class="text-xs text-muted tabular-nums">{{date .Local.AppliedAt}}</span></td>
+            <td><span class="cell-label">Revision</span>{{template "revision" .Local.Revision}}</td>
+            <td class="hidden lg:table-cell"><span class="sr-only">No actions</span></td>
+          </tr>
+          {{range .Nodes}}
+          {{$status := applyStatus .Active .Error .Revision $.Revision}}
+          <tr data-row data-label="{{.Name}}" data-status="{{$status}}">
+            <th scope="row" class="card-heading"><span class="block font-semibold wrap-anywhere">{{.Name}}</span><span class="block text-xs font-normal text-muted">{{if .Active}}Key active{{else}}Key revoked{{end}}</span>{{if .Error}}<p class="mt-1 text-xs font-normal wrap-anywhere text-danger">{{.Error}}</p>{{end}}</th>
+            <td><span class="cell-label">Status</span>{{template "status" $status}}</td>
+            <td><span class="cell-label">Last request</span><span class="text-xs text-muted tabular-nums">{{date .Seen}}</span></td>
+            <td><span class="cell-label">Last applied</span><span class="text-xs text-muted tabular-nums">{{date .Applied}}</span></td>
+            <td><span class="cell-label">Revision</span>{{template "revision" .Revision}}</td>
+            <td class="card-wide">
+              <details class="menu"><summary aria-label="Actions for {{.Name}}">{{template "icon" "more"}}</summary>
+                <form class="menu-panel" method="post" action="/manage">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  <input type="hidden" name="value" value="{{.Name}}">
+                  <button class="menu-item" type="submit" name="action" value="rotate-node" data-confirm="Rotate node key?" data-detail="The current key stops working immediately. Update the node with its new key.">Rotate key</button>
+                  {{if .Active}}<button class="menu-item text-danger" type="submit" name="action" value="revoke-node" data-confirm="Revoke node key?" data-detail="This node will no longer receive policy updates.">Revoke key</button>{{end}}
+                </form>
+              </details>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      <p class="border-t border-line p-4 text-sm text-muted" role="status" data-filter-empty hidden>No nodes match the current filters.</p>
+    </section>
+
+    <section id="domains" data-view="domains" class="panel" aria-labelledby="domains-title">
+      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
+        <div><h2 id="domains-title" class="text-xl font-semibold tracking-tight">Domains</h2><p class="mt-1 text-sm text-muted">Resolve domain names into blocked IPv4 and IPv6 destinations.</p></div>
+        <button class="button button-primary" type="button" data-open-dialog="domain-dialog">{{template "icon" "plus"}} Add domain</button>
+      </header>
+      <div class="p-4 sm:p-5" data-filter="domains"><label class="block sm:max-w-xs"><span class="sr-only">Search domains</span><input class="input" type="search" data-search placeholder="Search domains"></label></div>
+      <table class="inventory w-full" aria-label="Blocked domains">
+        <thead><tr><th scope="col">Domain</th><th scope="col">Check interval</th><th scope="col">Last checked</th><th scope="col">DNS status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody>
+          {{range .Domains}}
+          <tr data-row data-label="{{.Name}}">
+            <th scope="row" class="card-heading font-semibold wrap-anywhere">{{.Name}}</th>
+            <td><span class="cell-label">Check interval</span>{{minutes .Interval}} min</td>
+            <td><span class="cell-label">Last checked</span><span class="text-xs text-muted tabular-nums">{{date .LastCheck}}</span></td>
+            <td class="card-wide"><span class="cell-label">DNS status</span>{{if .Error}}<span class="text-sm wrap-anywhere text-danger">{{.Error}}</span>{{else if .LastCheck}}<span class="badge badge-good">Resolved</span>{{else}}<span class="badge badge-pending">Waiting</span>{{end}}</td>
+            <td class="card-wide">
+              <details class="menu"><summary aria-label="Actions for {{.Name}}">{{template "icon" "more"}}</summary>
+                <div class="menu-panel">
+                  <button class="menu-item" type="button" data-open-dialog="domain-dialog" data-domain="{{.Name}}" data-minutes="{{minutes .Interval}}">Edit interval</button>
+                  <form action="/manage" method="post">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="value" value="{{.Name}}">
+                    <button class="menu-item text-danger" name="action" value="remove-domain" data-confirm="Remove domain?" data-detail="Addresses supplied by this domain may be unblocked if no other rule covers them.">Remove domain</button>
+                  </form>
+                </div>
+              </details>
+            </td>
+          </tr>
+          {{else}}<tr><td class="card-wide" colspan="5"><span class="text-muted">No blocked domains yet.</span></td></tr>{{end}}
+        </tbody>
+      </table>
+      <p class="border-t border-line p-4 text-sm text-muted" role="status" data-filter-empty hidden>No domains match your search.</p>
+    </section>
+
+    <section id="addresses" data-view="addresses" class="grid gap-4">
+      <div class="panel">
+        <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
+          <div><h2 class="text-xl font-semibold tracking-tight">IP addresses</h2><p class="mt-1 text-sm text-muted">Manual blocks and destinations discovered through DNS.</p></div>
+          <button class="button button-primary" type="button" data-open-dialog="ip-dialog">{{template "icon" "plus"}} Add IP</button>
+        </header>
+        <div class="p-4 sm:p-5" data-filter="addresses"><label class="block sm:max-w-xs"><span class="sr-only">Search IP addresses</span><input class="input" type="search" data-search placeholder="Search address or domain"></label></div>
+        <table class="inventory w-full" aria-label="IP block sources">
+          <thead><tr><th scope="col">IP address</th><th scope="col">Source</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            {{range .Addresses}}
+            <tr data-row data-label="{{.IP}} {{.Source}}">
+              <th scope="row" class="card-heading font-mono text-sm wrap-anywhere">{{.IP}}</th>
+              <td><span class="cell-label">Source</span>{{if .Source}}<span class="wrap-anywhere">{{.Source}}</span>{{else}}<span class="badge">Manual</span>{{end}}</td>
+              <td>
+                <details class="menu"><summary aria-label="Actions for {{.IP}}">{{template "icon" "more"}}</summary>
+                  <form class="menu-panel" method="post" action="/manage">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <input type="hidden" name="value" value="{{.IP}}">
+                    {{if not .Source}}<button class="menu-item" name="action" value="remove-manual" data-confirm="Remove manual block?" data-detail="DNS rules can continue blocking this address.">Remove manual block</button>{{end}}
+                    <button class="menu-item text-danger" name="action" value="exclude" data-confirm="Unblock this IP?" data-detail="An exception will allow this destination even if a blocked domain resolves to it.">Unblock IP</button>
+                  </form>
+                </details>
+              </td>
+            </tr>
+            {{else}}<tr><td class="card-wide" colspan="3"><span class="text-muted">No IP addresses configured yet.</span></td></tr>{{end}}
+          </tbody>
+        </table>
+        <p class="border-t border-line p-4 text-sm text-muted" role="status" data-filter-empty hidden>No IP addresses match your search.</p>
+      </div>
+      <section class="panel" aria-labelledby="exceptions-title">
+        <div class="border-b border-line p-4 sm:p-5"><h3 id="exceptions-title" class="font-semibold">IP exceptions</h3></div>
+        <ul class="divide-y divide-line">
+          {{range .Exceptions}}
+          <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
+            <code class="min-w-0 text-sm wrap-anywhere">{{.}}</code>
+            <form method="post" action="/manage"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="value" value="{{.}}">
+              <button class="button button-quiet" name="action" value="restore" data-confirm="Remove exception?" data-detail="Existing rules may block this destination again.">Remove exception</button>
+            </form>
+          </li>
+          {{else}}<li class="p-4 text-sm text-muted sm:px-5">No IP exceptions.</li>{{end}}
+        </ul>
+      </section>
+    </section>
+  </main>
+  {{template "dialogs" .}}
+</body>
+</html>
+
+{{define "signout"}}
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.}}"><button type="submit" class="min-h-11 cursor-pointer rounded-lg px-2.5 text-sm font-semibold text-muted lg:text-[#cad1e9] lg:hover:bg-white/10">Sign out</button></form>
+{{end}}

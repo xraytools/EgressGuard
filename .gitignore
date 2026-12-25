@@ -1,0 +1,11 @@
+/egressguard
+/bin/
+/.env
+/.env.*
+/deploy/*.env
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.pem
+/tooling/ui/node_modules/

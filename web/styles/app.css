@@ -1,0 +1,107 @@
+@import "../../tooling/ui/node_modules/tailwindcss/index.css" source(none);
+@source "../templates";
+
+:root {
+  color-scheme: light;
+  --canvas: light-dark(#f3f5fa, #0d111b);
+  --surface: light-dark(#fff, #141a29);
+  --muted-surface: light-dark(#edf0f8, #1b2336);
+  --line: light-dark(#dce2ef, #2b3650);
+  --ink: light-dark(#141c33, #ecf0ff);
+  --muted: light-dark(#4e5e80, #a5b1ce);
+  --accent: light-dark(#4735d0, #ada4ff);
+  --on-accent: light-dark(#fff, #191240);
+  --accent-soft: light-dark(#ece8ff, #30294e);
+  --danger: light-dark(#aa294c, #ffa8bd);
+  --danger-soft: light-dark(#ffe8ee, #492438);
+  --warning: light-dark(#80510a, #ffd78b);
+  --warning-soft: light-dark(#fff0cc, #46351e);
+  --success: light-dark(#126749, #91e8c1);
+  --success-soft: light-dark(#dbf5e9, #153a34);
+  --rail: #11152a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { color-scheme: dark; }
+}
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-muted-surface: var(--muted-surface);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-rail: var(--rail);
+}
+
+@layer base {
+  body { @apply bg-canvas text-ink antialiased; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
+  ::selection { @apply bg-accent-soft text-accent; }
+  svg { @apply shrink-0; }
+}
+@layer components {
+  .panel { @apply min-w-0 rounded-2xl border border-line bg-surface shadow-sm shadow-slate-950/5; }
+  .field { @apply grid min-w-0 gap-1.5 text-sm font-medium; }
+  .input { @apply min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted focus:border-accent; }
+  .button { @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm font-semibold text-ink hover:bg-muted-surface; }
+  .button-primary { @apply border-accent bg-accent text-on-accent hover:opacity-90; }
+  .button-quiet { @apply border-transparent bg-transparent text-muted hover:text-ink; }
+  .button-danger { @apply text-danger hover:bg-danger-soft; }
+  .badge { @apply inline-flex w-fit items-center gap-1.5 rounded-full bg-muted-surface px-2.5 py-1 text-xs font-semibold text-muted; }
+  .badge::before { @apply size-1.5 shrink-0 rounded-full bg-current content-['']; }
+  .badge-good { @apply bg-success-soft text-success; }
+  .badge-pending { @apply bg-warning-soft text-warning; }
+  .badge-error { @apply bg-danger-soft text-danger; }
+  .brand { @apply inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#c4bbff] text-[#261b64]; }
+  .nav-link { @apply flex min-h-11 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-1 text-xs font-semibold text-[#acb6d5] hover:bg-white/8 hover:text-white sm:px-3 sm:text-sm lg:justify-start lg:gap-2.5; }
+  .nav-link .nav-icon { @apply hidden min-[460px]:block; }
+  .nav-link[aria-current="page"] { @apply bg-[#302754] text-white; }
+  .nav-link[aria-current="page"] .nav-icon { @apply text-[#c5baff]; }
+  .nav-icon { @apply size-4; }
+  .hero {
+    @apply relative isolate overflow-hidden rounded-2xl border border-[#4c448a] px-5 py-6 text-white sm:px-7 sm:py-8;
+    background: radial-gradient(ellipse at 86% 20%, #5b429f 0, transparent 48%), linear-gradient(110deg, #1a2044 22%, #302658 85%);
+  }
+  .hero::after {
+    @apply pointer-events-none absolute inset-y-0 right-0 -z-10 w-1/2 opacity-25 content-[''];
+    background-image: radial-gradient(circle, #c8b7fa 1px, transparent 1px);
+    background-size: 15px 15px;
+    mask-image: linear-gradient(90deg, transparent, black);
+  }
+  .inventory th, .inventory td { @apply px-4 py-3 text-left align-middle; }
+  .inventory thead { @apply bg-muted-surface text-xs font-semibold text-muted; }
+  .inventory tbody tr { @apply border-t border-line; }
+  .inventory tbody tr:hover { @apply bg-muted-surface/50; }
+  .inventory tbody td { @apply text-sm; }
+  .cell-label { @apply mb-0.5 block text-xs font-medium text-muted lg:sr-only; }
+  .menu { @apply relative w-fit; }
+  .menu summary { @apply flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-lg border border-line text-muted hover:bg-muted-surface; }
+  .menu summary::-webkit-details-marker { display:none; }
+  .menu-panel { @apply absolute left-0 z-10 lg:right-0 lg:left-auto mt-1 min-w-44 rounded-xl border border-line bg-surface p-1.5 shadow-lg shadow-slate-950/15; }
+  .menu-item { @apply block min-h-10 w-full cursor-pointer rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted-surface; }
+  .dialog {
+    @apply fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl shadow-slate-950/25;
+  }
+  .dialog::backdrop { background: rgb(5 8 24 / 60%); }
+  .dialog-head { @apply flex items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6; }
+  .dialog-body { @apply grid gap-4 p-5 sm:px-6; }
+  .dialog-actions { @apply flex flex-wrap justify-end gap-2 border-t border-line bg-muted-surface px-5 py-4 sm:px-6; }
+}
+@media (width < 64rem) {
+  .inventory, .inventory tbody { display:block; }
+  .inventory thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .inventory tbody tr { @apply grid grid-cols-2 gap-3 p-4; }
+  .inventory tbody td, .inventory tbody th { @apply min-w-0 p-0; }
+  .inventory .card-heading, .inventory .card-wide { @apply col-span-2; }
+}

@@ -1,0 +1,58 @@
+{{define "dialogs"}}
+<dialog id="node-dialog" class="dialog" aria-labelledby="node-dialog-title">
+  <form method="post" action="/manage">
+    <div class="dialog-head"><div><h2 id="node-dialog-title" class="text-xl font-semibold">Add node</h2><p class="mt-1 text-sm text-muted">Create a key for a remote EgressGuard instance.</p></div>{{template "close-dialog"}}</div>
+    <div class="dialog-body">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field">Node name <input class="input" name="value" maxlength="96" required autofocus placeholder="e.g. Frankfurt"></label>
+    </div>
+    <div class="dialog-actions">{{template "cancel-dialog"}}<button class="button button-primary" name="action" value="create-node">Create key</button></div>
+  </form>
+</dialog>
+
+<dialog id="domain-dialog" class="dialog" aria-labelledby="domain-dialog-title">
+  <form method="post" action="/manage">
+    <div class="dialog-head"><div><h2 id="domain-dialog-title" class="text-xl font-semibold" data-domain-title>Add domain</h2><p class="mt-1 text-sm text-muted">Resolved addresses are added to the blocklist.</p></div>{{template "close-dialog"}}</div>
+    <div class="dialog-body">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field">Domain <input class="input" name="value" required autofocus placeholder="example.com" autocapitalize="off" spellcheck="false"></label>
+      <label class="field">Check every (minutes) <input class="input" name="minutes" type="number" min="1" max="10080" value="60" required></label>
+    </div>
+    <div class="dialog-actions">{{template "cancel-dialog"}}<button class="button button-primary" name="action" value="save-domain">Save domain</button></div>
+  </form>
+</dialog>
+
+<dialog id="ip-dialog" class="dialog" aria-labelledby="ip-dialog-title">
+  <form method="post" action="/manage">
+    <div class="dialog-head"><div><h2 id="ip-dialog-title" class="text-xl font-semibold">Add IP address</h2><p class="mt-1 text-sm text-muted">Block an individual IPv4 or IPv6 destination.</p></div>{{template "close-dialog"}}</div>
+    <div class="dialog-body">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field">IP address <input class="input font-mono" name="value" required autofocus placeholder="192.0.2.10" autocapitalize="off" spellcheck="false"></label>
+    </div>
+    <div class="dialog-actions">{{template "cancel-dialog"}}<button class="button button-primary" name="action" value="add-ip">Add block</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-detail">
+  <form method="dialog">
+    <div class="dialog-head"><h2 id="confirm-title" class="text-xl font-semibold"></h2>{{template "close-dialog"}}</div>
+    <div class="dialog-body"><p id="confirm-detail" class="text-sm leading-6 text-muted"></p><p id="confirm-target" class="rounded-lg bg-muted-surface px-3 py-2 font-mono text-sm wrap-anywhere"></p></div>
+    <div class="dialog-actions"><button class="button" value="cancel" autofocus>Cancel</button><button class="button button-danger" value="confirm">Confirm</button></div>
+  </form>
+</dialog>
+
+{{if .Key}}
+<dialog id="key-dialog" class="dialog" aria-labelledby="key-dialog-title" data-open-on-load>
+  <div class="dialog-head"><h2 id="key-dialog-title" class="text-xl font-semibold">Node key ready</h2>{{template "close-dialog"}}</div>
+  <div class="dialog-body">
+    <p class="text-sm text-muted">Copy this key now. EgressGuard can’t show it again after you leave this page.</p>
+    <label class="field">API key <input id="generated-key" class="input font-mono" value="{{.Key}}" readonly></label>
+    <p class="text-sm text-muted" role="status" data-copy-status></p>
+  </div>
+  <div class="dialog-actions"><button class="button" type="button" data-close-dialog>Done</button><button class="button button-primary" type="button" data-copy-key autofocus>Copy key</button></div>
+</dialog>
+{{end}}
+{{end}}
+
+{{define "close-dialog"}}<button type="button" data-close-dialog aria-label="Close dialog" class="button button-quiet">{{template "icon" "close"}}</button>{{end}}
+{{define "cancel-dialog"}}<button class="button" type="button" data-close-dialog>Cancel</button>{{end}}

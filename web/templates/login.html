@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · EgressGuard</title>
+  {{template "assets"}}
+</head>
+<body class="min-h-screen">
+  <header class="bg-rail text-white">
+    <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-7">
+      <div class="flex items-center gap-3 text-lg font-semibold">{{template "mark"}} EgressGuard</div>
+      {{template "theme"}}
+    </div>
+  </header>
+  <main class="mx-auto mt-12 max-w-md px-4 pb-14 sm:mt-24">
+    <section class="panel p-6 sm:p-8" aria-labelledby="login-title">
+      <h1 id="login-title" class="text-3xl font-semibold tracking-tight">Sign in</h1>
+      <p class="mt-3 text-sm leading-6 text-muted">Run <code class="rounded bg-muted-surface px-1.5 py-1 font-mono text-xs text-ink">sudo egressguard login</code> on the central server, then enter the code below.</p>
+      {{if .}}<p class="mt-5 rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger" role="alert">{{.}}</p>{{end}}
+      <form class="mt-6 grid gap-4" action="/login" method="post">
+        <label class="field">One-time code
+          <input class="input font-mono" id="code" name="code" type="password" autocomplete="one-time-code" maxlength="64" required autofocus>
+        </label>
+        <button class="button button-primary" type="submit">Sign in</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
