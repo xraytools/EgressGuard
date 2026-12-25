@@ -1,0 +1,24 @@
+[Unit]
+Description=EgressGuard blocklist sync agent
+Wants=network-online.target
+After=network-online.target nftables.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=75s
+EnvironmentFile=/etc/egressguard/node.env
+ExecStart=/usr/local/bin/egressguard node --poll ${EGRESSGUARD_POLL}
+Restart=on-failure
+RestartSec=5s
+StateDirectory=egressguard
+StateDirectoryMode=0700
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
