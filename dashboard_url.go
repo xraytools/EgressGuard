@@ -35,7 +35,7 @@ func selectDashboardIP(ipv4Only bool, addresses []net.Addr) netip.Addr {
 			continue
 		}
 		ip := prefix.Addr().Unmap()
-		if !ip.IsGlobalUnicast() || (ipv4Only && !ip.Is4()) {
+		if !ip.IsGlobalUnicast() || reservedDashboardIP(ip) || (ipv4Only && !ip.Is4()) {
 			continue
 		}
 		rank := 0

@@ -104,3 +104,66 @@ func TestDashboardSignIn(t *testing.T) {
 		t.Fatal("logged-out cookie remained valid")
 	}
 }
+
+func TestPublicHTTPDashboardSignIn(t *testing.T) {
+	c := testCentral(t)
+	c.publicHTTP = true
+	handler := c.handler()
+	const origin = "http://198.51.100.10:8787"
+	code, err := c.access.issue(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, requestOrigin := range []string{"https://unrelated.example", origin} {
+		form := url.Values{"code": {code}}
+		request := httptest.NewRequest(http.MethodPost, origin+"/login", strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.Header.Set("Origin", requestOrigin)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request)
+		if requestOrigin != origin {
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("cross-origin sign-in returned %d", w.Code)
+			}
+			continue
+		}
+		cookies := w.Result().Cookies()
+		if w.Code != http.StatusSeeOther || len(cookies) != 1 || cookies[0].Secure ||
+			!cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+			t.Fatalf("public HTTP login did not issue a usable session cookie, status = %d", w.Code)
+		}
+		dashboard := httptest.NewRequest(http.MethodGet, origin+"/", nil)
+		dashboard.AddCookie(cookies[0])
+		dashboardResponse := httptest.NewRecorder()
+		handler.ServeHTTP(dashboardResponse, dashboard)
+		if dashboardResponse.Code != http.StatusOK {
+			t.Fatalf("public HTTP dashboard returned %d", dashboardResponse.Code)
+		}
+	}
+}
+
+func TestRemoteHTTPDoesNotExposeNodeAPI(t *testing.T) {
+	c := testCentral(t)
+	key := strings.Repeat("a", 64)
+	if _, err := c.db.Exec("INSERT INTO nodes(id, name, key_hash) VALUES(?, ?, ?)", "test", "test", tokenHash(key)); err != nil {
+		t.Fatal(err)
+	}
+	handler := c.handler()
+	for _, scenario := range []struct {
+		url, remote string
+		want        int
+	}{
+		{"http://198.51.100.10:8787/v1/snapshot", "192.0.2.1:1234", http.StatusForbidden},
+		{"http://127.0.0.1:8787/v1/snapshot", "127.0.0.1:1234", http.StatusOK},
+		{"https://guard.example/v1/snapshot", "192.0.2.1:1234", http.StatusOK},
+	} {
+		request := httptest.NewRequest(http.MethodGet, scenario.url, nil)
+		request.RemoteAddr = scenario.remote
+		request.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request)
+		if w.Code != scenario.want {
+			t.Errorf("%s from %s returned %d, want %d", scenario.url, scenario.remote, w.Code, scenario.want)
+		}
+	}
+}

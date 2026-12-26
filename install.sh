@@ -20,7 +20,7 @@ Usage:
 
 Defaults to the latest stable GitHub release. Install prompts for the mode and its settings.
 The updater keeps the current settings and rolls back if the new service fails readiness.
-Central installs automatically configure public HTTPS, unless --local or custom settings are supplied.
+Central installs use HTTP on port 8787 by default. Use --public to request HTTPS or --local for loopback.
 Uninstall stops the service and archives its configuration and data.
 HELP
 }
@@ -273,15 +273,19 @@ if [[ $action == install ]]; then
         if [[ $access == public ]]; then
             [[ -z $listen && -z $cert && -z $key_file ]] || die 'Use --public without custom listen or TLS settings.'
             public=1
-        elif [[ -z $access && -z $listen && -z $cert && -z $key_file ]]; then
-            public=1
         fi
-        listen=${listen:-127.0.0.1:8787}
+        if [[ -z $listen ]]; then
+            if [[ $access == local || $access == public ]]; then
+                listen=127.0.0.1:8787
+            else
+                listen='[::]:8787'
+            fi
+        fi
         if [[ $access == local && $listen != 127.0.0.1:* && $listen != '[::1]:'* && $listen != localhost:* ]]; then
             die 'Use a loopback listener with --local.'
         fi
         [[ $listen =~ ^[a-zA-Z0-9.:-]+:[0-9]+$ || $listen =~ ^\[[a-fA-F0-9:]+\]:[0-9]+$ ]] || die 'Invalid listen address.'
-        if [[ $listen != 127.0.0.1:* && $listen != '[::1]:'* && $listen != localhost:* || -n $cert || -n $key_file ]]; then
+        if [[ -n $cert || -n $key_file ]]; then
             if [[ -z $cert ]]; then read -r -p 'TLS fullchain path: ' cert || die 'Missing certificate.'; fi
             if [[ -z $key_file ]]; then read -r -p 'TLS private key path: ' key_file || die 'Missing private key.'; fi
             [[ $cert =~ ^/[a-zA-Z0-9/._-]+$ && $key_file =~ ^/[a-zA-Z0-9/._-]+$ && -r $cert && -r $key_file ]] ||

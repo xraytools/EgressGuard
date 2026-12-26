@@ -129,14 +129,13 @@ cmp "$scratch/systemctl.log" "$scratch/before-tamper.log"
 rm -f -- "$metadata" "$environment" "$installed_manager" "$scratch/usr/local/bin/egressguard" \
     "$scratch/etc/systemd/system/egressguard-central.service" "$scratch/active"
 rm -rf -- "$scratch/var/lib/egressguard"
-if env FAIL_PUBLIC=1 bash "$scratch/installer" install --repo fixture/EgressGuard --mode central; then
-    echo 'Public setup failure was incorrectly reported as a successful install.' >&2
-    exit 1
-fi
-test -f "$scratch/public-called"
+env FAIL_PUBLIC=1 bash "$scratch/installer" install --repo fixture/EgressGuard --mode central
+test ! -e "$scratch/public-called"
 test -f "$scratch/active"
 grep -Fxq 'version=v1.0.0' "$metadata"
-grep -Fxq 'EGRESSGUARD_LISTEN=127.0.0.1:8787' "$environment"
+grep -Fxq 'EGRESSGUARD_LISTEN=[::]:8787' "$environment"
+grep -Fxq 'EGRESSGUARD_TLS_CERT=' "$environment"
+grep -Fxq 'EGRESSGUARD_TLS_KEY=' "$environment"
 touch "$scratch/egressguard-table"
 touch "$scratch/etc/systemd/system/egressguard-https-renew.timer"
 touch "$scratch/etc/systemd/system/egressguard-https-renew.service"
@@ -166,4 +165,12 @@ bash "$scratch/installer" install --repo fixture/EgressGuard --mode central --lo
 test ! -e "$scratch/public-called"
 test -f "$scratch/active"
 grep -Fxq 'EGRESSGUARD_LISTEN=127.0.0.1:8787' "$environment"
-printf '%s\n' 'Installer fixture passed: install, update, rollback, checksum rejection, HTTPS fallback, archive uninstall and local reinstall.'
+bash "$installed_manager" uninstall --yes > "$scratch/second-uninstall.log"
+if env FAIL_PUBLIC=1 bash "$scratch/installer" install --repo fixture/EgressGuard --mode central --public; then
+    echo 'Explicit HTTPS setup failure was incorrectly reported as a successful install.' >&2
+    exit 1
+fi
+test -f "$scratch/public-called"
+test -f "$scratch/active"
+grep -Fxq 'EGRESSGUARD_LISTEN=127.0.0.1:8787' "$environment"
+printf '%s\n' 'Installer fixture passed: default HTTP, explicit HTTPS fallback, install, update, rollback, checksum rejection, archive uninstall and local reinstall.'

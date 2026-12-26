@@ -22,6 +22,7 @@ type central struct {
 	*store
 	dir, csrf      string
 	access         adminAccess
+	publicHTTP     bool
 	firewall       *firewall
 	notifyApply    chan struct{}
 	notifyDNS      chan struct{}
@@ -181,6 +182,10 @@ func (c *central) handler() http.Handler {
 
 func (c *central) nodeOnly(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil && !requestFromLoopback(r) {
+			http.Error(w, "Remote node API requires HTTPS", http.StatusForbidden)
+			return
+		}
 		scheme, key, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || !validKey(key) {
 			http.Error(w, "Authentication required", http.StatusUnauthorized)

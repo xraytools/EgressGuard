@@ -61,8 +61,8 @@ func main() {
 		fmt.Println(version)
 	case "login", "logout":
 		err = runAdminCommand(os.Args[1], os.Args[2:])
-	case "enable-https", "renew-https":
-		err = runPublicHTTPS(ctx, os.Args[1], os.Args[2:])
+	case "enable-http", "enable-https", "renew-https":
+		err = runPublicAccess(ctx, os.Args[1], os.Args[2:])
 	case "update", "uninstall":
 		manager := exec.Command(releaseManager, os.Args[1:]...)
 		manager.Stdin, manager.Stdout, manager.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -122,8 +122,8 @@ func startCentral(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if (*cert == "") != (*key == "") || (*cert == "" && !loopback(host)) {
-		return fmt.Errorf("supply both TLS files when listening outside loopback")
+	if (*cert == "") != (*key == "") {
+		return errors.New("supply both TLS files or leave both empty for HTTP")
 	}
 	binary, err := exec.LookPath(*nft)
 	if err != nil {
@@ -142,7 +142,7 @@ func startCentral(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	c := &central{store: database, dir: state, csrf: nonce, firewall: &firewall{binary: binary}, notifyApply: make(chan struct{}, 1), notifyDNS: make(chan struct{}, 1)}
+	c := &central{store: database, dir: state, csrf: nonce, publicHTTP: *cert == "" && !loopback(host), firewall: &firewall{binary: binary}, notifyApply: make(chan struct{}, 1), notifyDNS: make(chan struct{}, 1)}
 	srv := &http.Server{Addr: *listen, Handler: c.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
 	if *cert != "" {
 		certificate, err := tls.LoadX509KeyPair(*cert, *key)

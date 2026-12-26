@@ -82,7 +82,7 @@ func TestNodeSnapshotAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := func(method, path, bearer, etag, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r := httptest.NewRequest(method, "https://guard.example"+path, strings.NewReader(body))
 		if bearer != "" {
 			r.Header.Set("Authorization", "Bearer "+bearer)
 		}

@@ -232,7 +232,12 @@ func renderLogin(w http.ResponseWriter, status int, message string) {
 	}
 }
 
-func secureAdminCookie(r *http.Request) bool {
+func requestFromLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return err == nil && loopback(host)
+}
+
+func (c *central) secureAdminCookie(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
@@ -240,11 +245,11 @@ func secureAdminCookie(r *http.Request) bool {
 	if err != nil {
 		host = strings.Trim(r.Host, "[]")
 	}
-	return !loopback(host)
+	return !c.publicHTTP && requestFromLoopback(r) && !loopback(host)
 }
 
 func (c *central) login(w http.ResponseWriter, r *http.Request) {
-	secure := secureAdminCookie(r)
+	secure := c.secureAdminCookie(r)
 	scheme := "http"
 	if secure {
 		scheme = "https"
@@ -301,6 +306,6 @@ func (c *central) signOut(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		c.access.logout(cookie.Value)
 	}
-	http.SetCookie(w, adminCookie("", secureAdminCookie(r), -1))
+	http.SetCookie(w, adminCookie("", c.secureAdminCookie(r), -1))
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

@@ -38,13 +38,13 @@ var httpsUnits embed.FS
 
 var certbotVersionPattern = regexp.MustCompile(`\bcertbot\s+([0-9]+)\.([0-9]+)`)
 
-type publicHTTPS struct {
+type dashboardAccess struct {
 	configDir string
 	unitDir   string
 	binDir    string
 }
 
-func runPublicHTTPS(ctx context.Context, action string, args []string) error {
+func runPublicAccess(ctx context.Context, action string, args []string) error {
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	var suppliedIP, webroot *string
 	if action == "enable-https" {
@@ -69,7 +69,10 @@ func runPublicHTTPS(ctx context.Context, action string, args []string) error {
 		return errors.New("another EgressGuard install, update or HTTPS operation is running")
 	}
 
-	manager := publicHTTPS{configDir: "/etc/egressguard", unitDir: "/etc/systemd/system", binDir: "/usr/local/lib/egressguard"}
+	manager := dashboardAccess{configDir: "/etc/egressguard", unitDir: "/etc/systemd/system", binDir: "/usr/local/lib/egressguard"}
+	if action == "enable-http" {
+		return manager.enableHTTP(ctx)
+	}
 	if action == "renew-https" {
 		return manager.renew(ctx)
 	}
@@ -139,15 +142,19 @@ func publicAddress(ip netip.Addr) bool {
 	if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedIPv4Range.Contains(ip) {
 		return false
 	}
-	for _, reserved := range nonPublicNetworks {
-		if reserved.Contains(ip) {
-			return false
-		}
-	}
-	return true
+	return !reservedDashboardIP(ip)
 }
 
-func (p publicHTTPS) enable(ctx context.Context, ip netip.Addr, bindHost, webroot string) error {
+func reservedDashboardIP(ip netip.Addr) bool {
+	for _, reserved := range nonPublicNetworks {
+		if reserved.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p dashboardAccess) enable(ctx context.Context, ip netip.Addr, bindHost, webroot string) error {
 	envFile := filepath.Join(p.configDir, "central.env")
 	original, err := os.ReadFile(envFile)
 	if err != nil {
@@ -190,26 +197,13 @@ func (p publicHTTPS) enable(ctx context.Context, ip netip.Addr, bindHost, webroo
 	}
 
 	updated := updateCentralTLS(original, net.JoinHostPort(bindHost, publicDashboardPort), certPath, keyPath)
-	if err := writeConfigAtomically(envFile, updated, 0600); err != nil {
+	if err := p.applyCentralSettings(ctx, original, updated, func() error {
+		if err := checkServedCertificate(bindHost, ip, certPath); err != nil {
+			return err
+		}
+		return p.configureRenewal(ctx)
+	}); err != nil {
 		return err
-	}
-	activationErr := execute(ctx, "systemctl", "restart", centralService)
-	if activationErr == nil {
-		activationErr = checkServedCertificate(bindHost, ip, certPath)
-	}
-	if activationErr == nil {
-		activationErr = p.configureRenewal(ctx)
-	}
-	if err := activationErr; err != nil {
-		recoveryCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cancel()
-		if restoreErr := writeConfigAtomically(envFile, original, 0600); restoreErr != nil {
-			return errors.Join(err, fmt.Errorf("restore central settings: %w", restoreErr))
-		}
-		if restartErr := execute(recoveryCtx, "systemctl", "restart", centralService); restartErr != nil {
-			return errors.Join(err, fmt.Errorf("restart with prior settings: %w", restartErr))
-		}
-		return fmt.Errorf("previous dashboard settings restored: %w", err)
 	}
 
 	fmt.Printf("Dashboard: https://%s/\nRun sudo egressguard login for a one-time code.\nThe dashboard port must be reachable from your browser.\n", net.JoinHostPort(ip.String(), publicDashboardPort))
@@ -253,16 +247,16 @@ func readCertificateLeaf(path string) (*x509.Certificate, error) {
 	return x509.ParseCertificate(block.Bytes)
 }
 
-func (p publicHTTPS) acmeDir() string {
+func (p dashboardAccess) acmeDir() string {
 	return filepath.Join(p.configDir, "acme")
 }
 
-func (p publicHTTPS) certbotDirectories() []string {
+func (p dashboardAccess) certbotDirectories() []string {
 	base := p.acmeDir()
 	return []string{"--config-dir", base, "--work-dir", filepath.Join(base, "work"), "--logs-dir", filepath.Join(base, "logs")}
 }
 
-func (p publicHTTPS) configureRenewal(ctx context.Context) error {
+func (p dashboardAccess) configureRenewal(ctx context.Context) error {
 	for _, name := range []string{httpsRenewService, httpsRenewTimer} {
 		content, err := httpsUnits.ReadFile("deploy/" + name)
 		if err != nil {
@@ -278,7 +272,7 @@ func (p publicHTTPS) configureRenewal(ctx context.Context) error {
 	return execute(ctx, "systemctl", "enable", "--now", httpsRenewTimer)
 }
 
-func (p publicHTTPS) renew(ctx context.Context) error {
+func (p dashboardAccess) renew(ctx context.Context) error {
 	env, err := os.ReadFile(filepath.Join(p.configDir, "central.env"))
 	if err != nil {
 		return err
@@ -342,7 +336,7 @@ func certificatePublicIP(certificate *x509.Certificate) (netip.Addr, bool) {
 	return ip, ok && publicAddress(ip)
 }
 
-func (p publicHTTPS) findCertbot(ctx context.Context, install bool) (string, error) {
+func (p dashboardAccess) findCertbot(ctx context.Context, install bool) (string, error) {
 	venv := filepath.Join(p.binDir, "certbot")
 	managed := filepath.Join(venv, "bin", "certbot")
 	if certbotSupportsIP(ctx, managed) {
