@@ -35,7 +35,7 @@ jobs:
               -ldflags "-s -w -X main.version=$VERSION" -o "dist/egressguard-linux-$arch" .
           done
           test "$(dist/egressguard-linux-amd64 --version)" = "$VERSION"
-          cp deploy/egressguard-*.service install.sh dist/
+          cp deploy/egressguard-{central,node}.service install.sh dist/
           (cd dist && sha256sum egressguard-linux-* egressguard-*.service install.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

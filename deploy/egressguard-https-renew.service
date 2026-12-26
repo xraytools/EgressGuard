@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew the EgressGuard public IP certificate
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/egressguard renew-https
+TimeoutStartSec=10min

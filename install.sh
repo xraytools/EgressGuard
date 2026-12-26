@@ -14,11 +14,14 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
 Usage:
-  sudo bash install.sh install --repo OWNER/REPO [--mode central|node] [--version vX.Y.Z]
+  sudo bash install.sh install --repo OWNER/REPO [--mode central|node] [--version vX.Y.Z] [--local|--public]
   sudo egressguard update [--version vX.Y.Z]
+  sudo egressguard uninstall [--yes]
 
 Defaults to the latest stable GitHub release. Install prompts for the mode and its settings.
 The updater keeps the current settings and rolls back if the new service fails readiness.
+Central installs automatically configure public HTTPS, unless --local or custom settings are supplied.
+Uninstall stops the service and archives its configuration and data.
 HELP
 }
 valid_repo() { [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$ && $1 != */. && $1 != */.. ]]; }
@@ -26,11 +29,11 @@ valid_version() { [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.+-]+)?$ ]]; }
 
 action=${1:-install}
 case "$action" in
-    install|update) if (($#)); then shift; fi ;;
+    install|update|uninstall) if (($#)); then shift; fi ;;
     -h|--help|help) usage; exit 0 ;;
-    *) die 'Use install or update. See --help.' ;;
+    *) die 'Use install, update or uninstall. See --help.' ;;
 esac
-repo='' mode='' requested=latest
+repo='' mode='' requested=latest access='' confirmed=0
 while (($#)); do
     case "$1" in
         --repo|--mode|--version)
@@ -41,22 +44,98 @@ while (($#)); do
                 --version) requested=$2 ;;
             esac
             shift 2 ;;
+        --public|--local)
+            [[ -z $access || $access == "${1#--}" ]] || die 'Choose either --public or --local.'
+            access=${1#--}
+            shift
+            ;;
+        --yes) confirmed=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) die "Unknown option: $1" ;;
     esac
 done
 [[ $EUID -eq 0 ]] || die 'Run with sudo.'
 [[ $(uname -s) == Linux ]] || die 'Installation requires Linux and systemd.'
-for command in curl sha256sum systemctl nft flock; do
+commands=(systemctl nft flock)
+if [[ $action != uninstall ]]; then
+    commands+=(curl sha256sum)
+fi
+for command in "${commands[@]}"; do
     command -v "$command" >/dev/null || die "Missing prerequisite: $command."
 done
+exec 9>/run/lock/egressguard-release.lock
+flock -n 9 || die 'Another EgressGuard maintenance operation is running.'
+
+archive_directory() {
+    local source=$1 archived
+    archived=$(mktemp -d "$source.backup.XXXXXX") || return
+    if ! mv -- "$source" "$archived/"; then
+        rmdir -- "$archived"
+        return 1
+    fi
+    printf 'Backup saved at: %s/%s\n' "$archived" "${source##*/}"
+}
+
+uninstall_managed() {
+    local name value installed_mode='' tables service
+    [[ -f $metadata ]] || die 'No managed EgressGuard installation was found.'
+    while IFS='=' read -r name value; do
+        if [[ $name == mode ]]; then installed_mode=$value; fi
+    done < "$metadata"
+    [[ $installed_mode == central || $installed_mode == node ]] || die 'Invalid installation mode in release metadata.'
+    if ((!confirmed)); then
+        [[ -t 0 ]] || die 'Run interactively or pass --yes to uninstall EgressGuard and archive its data.'
+        read -r -p 'Uninstall EgressGuard and archive its configuration and data? [y/N] ' response || return 1
+        if [[ $response != [yY] && $response != [yY][eE][sS] ]]; then
+            printf 'Uninstall cancelled.\n'
+            return
+        fi
+    fi
+
+    local units=()
+    if [[ $installed_mode == central ]]; then
+        units+=(egressguard-https-renew.timer egressguard-https-renew.service)
+    fi
+    units+=("egressguard-$installed_mode.service")
+    for service in "${units[@]}"; do
+        if [[ -f $unit_dir/$service ]]; then
+            systemctl stop "$service"
+            if [[ $service != egressguard-https-renew.service ]]; then
+                systemctl disable "$service"
+            fi
+        fi
+    done
+
+    tables=$(nft list tables)
+    if grep -Fxq 'table inet egressguard' <<< "$tables"; then
+        nft delete table inet egressguard
+    fi
+
+    if [[ -d $state_dir ]]; then
+        archive_directory "$state_dir"
+    fi
+    for service in "${units[@]}"; do
+        rm -f -- "$unit_dir/$service"
+    done
+    systemctl daemon-reload
+    rm -rf -- "${manager%/*}/certbot"
+    archive_directory "$config_dir"
+    rm -f -- "$binary" "$manager"
+    printf 'EgressGuard was uninstalled. Existing release backups were kept.\n'
+}
+
+if [[ $action == uninstall ]]; then
+    [[ -z $repo && -z $mode && -z $access && $requested == latest ]] || die 'Use uninstall [--yes].'
+    uninstall_managed
+    exit 0
+fi
+(( !confirmed )) || die '--yes is only for uninstall.'
+[[ -z $access || $action == install ]] || die 'Access options apply only to install.'
 case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
     *) die "Unsupported architecture: $(uname -m)." ;;
 esac
-exec 9>/run/lock/egressguard-release.lock
-flock -n 9 || die 'Another EgressGuard install or update is running.'
 
 current='' saved_repo='' saved_mode=''
 if [[ $action == update ]]; then
@@ -81,6 +160,7 @@ if [[ -z $mode ]]; then
     read -r -p 'Mode (central/node): ' mode || die 'Provide --mode central or --mode node.'
 fi
 [[ $mode == central || $mode == node ]] || die 'Mode must be central or node.'
+[[ -z $access || $mode == central ]] || die 'Access options apply only to central mode.'
 [[ $requested == latest ]] || valid_version "$requested" || die 'Version must look like v1.2.3.'
 unit="egressguard-$mode.service"
 unit_path="$unit_dir/$unit"
@@ -184,14 +264,21 @@ done
 chmod 0755 "$work/$asset"
 [[ $("$work/$asset" --version) == "$target" ]] || die 'Binary version does not match the release.'
 
+public=0
 if [[ $action == install ]]; then
     if [[ $mode == central ]]; then
         listen=${EGRESSGUARD_LISTEN:-}
         cert=${EGRESSGUARD_TLS_CERT:-}
         key_file=${EGRESSGUARD_TLS_KEY:-}
-        if [[ -z $listen ]]; then
-            read -r -p 'Listen address [127.0.0.1:8787]: ' listen || die 'Missing listen address.'
-            listen=${listen:-127.0.0.1:8787}
+        if [[ $access == public ]]; then
+            [[ -z $listen && -z $cert && -z $key_file ]] || die 'Use --public without custom listen or TLS settings.'
+            public=1
+        elif [[ -z $access && -z $listen && -z $cert && -z $key_file ]]; then
+            public=1
+        fi
+        listen=${listen:-127.0.0.1:8787}
+        if [[ $access == local && $listen != 127.0.0.1:* && $listen != '[::1]:'* && $listen != localhost:* ]]; then
+            die 'Use a loopback listener with --local.'
         fi
         [[ $listen =~ ^[a-zA-Z0-9.:-]+:[0-9]+$ || $listen =~ ^\[[a-fA-F0-9:]+\]:[0-9]+$ ]] || die 'Invalid listen address.'
         if [[ $listen != 127.0.0.1:* && $listen != '[::1]:'* && $listen != localhost:* || -n $cert || -n $key_file ]]; then
@@ -257,5 +344,12 @@ changed=0 stopped=0
 printf 'EgressGuard %s is running in %s mode.\n' "$target" "$mode"
 if [[ -n $backup ]]; then printf 'Previous release backup: %s\n' "$backup"; fi
 if [[ $action == install && $mode == central ]]; then
+    if ((public)); then
+        flock -u 9
+        exec 9>&-
+        if ! "$binary" enable-https; then
+            die 'Central was installed locally, but public HTTPS could not be enabled. Check the error and retry sudo egressguard enable-https.'
+        fi
+    fi
     printf 'Generate a dashboard sign-in code with: sudo egressguard login\n'
 fi

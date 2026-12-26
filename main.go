@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -21,7 +22,7 @@ import (
 
 const defaultDataDir = "/var/lib/egressguard"
 const releaseManager = "/usr/local/lib/egressguard/install.sh"
-const usage = "Usage: egressguard {central|node|login|logout|update|version} [options]"
+const usage = "Usage: egressguard {central|node|login|logout|enable-https|update|uninstall|version} [options]"
 
 var version = "dev"
 
@@ -60,11 +61,13 @@ func main() {
 		fmt.Println(version)
 	case "login", "logout":
 		err = runAdminCommand(os.Args[1], os.Args[2:])
-	case "update":
-		manager := exec.Command(releaseManager, append([]string{"update"}, os.Args[2:]...)...)
+	case "enable-https", "renew-https":
+		err = runPublicHTTPS(ctx, os.Args[1], os.Args[2:])
+	case "update", "uninstall":
+		manager := exec.Command(releaseManager, os.Args[1:]...)
 		manager.Stdin, manager.Stdout, manager.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err = manager.Run(); errors.Is(err, os.ErrNotExist) {
-			err = fmt.Errorf("release manager missing; install with install.sh to use automatic updates")
+			err = fmt.Errorf("release manager missing; managed maintenance commands require installation with install.sh")
 		}
 	case "help", "-h", "--help":
 		fmt.Println(usage)
@@ -153,7 +156,14 @@ func startCentral(ctx context.Context, args []string) error {
 		return err
 	}
 	defer listener.Close()
-	dashboardURL := detectDashboardURL(listener.Addr().(*net.TCPAddr).AddrPort(), srv.TLSConfig != nil)
+	listenAddress := listener.Addr().(*net.TCPAddr).AddrPort()
+	if listenAddress.Addr().IsUnspecified() && srv.TLSConfig != nil {
+		// A wildcard listener may sit behind NAT, where the certificate carries the public IP.
+		if ip, ok := certificatePublicIP(srv.TLSConfig.Certificates[0].Leaf); ok {
+			listenAddress = netip.AddrPortFrom(ip, listenAddress.Port())
+		}
+	}
+	dashboardURL := detectDashboardURL(listenAddress, srv.TLSConfig != nil)
 	stopAdmin, err := startAdminSocket(state, dashboardURL, &c.access)
 	if err != nil {
 		return fmt.Errorf("start dashboard control: %w", err)
