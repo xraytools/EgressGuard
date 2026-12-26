@@ -94,6 +94,7 @@ func TestBrowserDashboard(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	c.dashboardURL = "http://192.0.2.42:8787/"
 	server := httptest.NewServer(c.handler())
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)

@@ -10,6 +10,7 @@
   --ink: light-dark(#141c33, #ecf0ff);
   --muted: light-dark(#4e5e80, #a5b1ce);
   --accent: light-dark(#4735d0, #ada4ff);
+  --accent-hover: light-dark(#3826b4, #c4baff);
   --on-accent: light-dark(#fff, #191240);
   --accent-soft: light-dark(#ece8ff, #30294e);
   --danger: light-dark(#aa294c, #ffa8bd);
@@ -54,10 +55,68 @@
   .panel { @apply min-w-0 rounded-2xl border border-line bg-surface shadow-sm shadow-slate-950/5; }
   .field { @apply grid min-w-0 gap-1.5 text-sm font-medium; }
   .input { @apply min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted focus:border-accent; }
-  .button { @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm font-semibold text-ink hover:bg-muted-surface; }
-  .button-primary { @apply border-accent bg-accent text-on-accent hover:opacity-90; }
-  .button-quiet { @apply border-transparent bg-transparent text-muted hover:text-ink; }
-  .button-danger { @apply text-danger hover:bg-danger-soft; }
+  .button {
+    --button-bg: var(--surface);
+    --button-hover-bg: var(--muted-surface);
+    --button-hover-border: var(--line);
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold text-ink transition-[background-color,border-color] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none;
+    background-color: var(--button-bg);
+  }
+  .button-primary {
+    --button-bg: var(--accent);
+    --button-hover-bg: var(--accent-hover);
+    --button-hover-border: var(--accent-hover);
+    @apply border-accent text-on-accent;
+  }
+  .button-quiet {
+    --button-bg: transparent;
+    --button-hover-border: transparent;
+    @apply border-transparent text-muted;
+  }
+  .button-danger {
+    --button-hover-bg: var(--danger-soft);
+    @apply text-danger;
+  }
+  .button-on-hero {
+    --button-bg: rgb(255 255 255 / 10%);
+    --button-hover-bg: rgb(255 255 255 / 20%);
+    --button-hover-border: rgb(255 255 255 / 40%);
+    @apply border-white/25 text-white;
+  }
+  @media (hover: hover) {
+    .button:not(:disabled):hover {
+      background-color: var(--button-hover-bg);
+      border-color: var(--button-hover-border);
+    }
+    .button-quiet:not(.button-danger):hover { @apply text-ink; }
+  }
+
+  .select-field {
+    --select-ink: var(--ink);
+    --select-bg: var(--surface);
+    --select-border: var(--line);
+    --select-focus: var(--accent);
+    @apply relative inline-flex min-w-0;
+  }
+  .select-field::after {
+    @apply pointer-events-none absolute right-3 top-1/2 size-2 -translate-y-3/4 rotate-45 border-r border-b content-[''];
+    border-color: var(--select-ink);
+  }
+  .select-field > select {
+    @apply min-h-11 w-full cursor-pointer appearance-none rounded-lg border py-2 pr-9 pl-3 text-sm font-medium transition-[background-color,border-color] motion-reduce:transition-none;
+    background-color: var(--select-bg);
+    border-color: var(--select-border);
+    color: var(--select-ink);
+  }
+  .select-field > select:hover, .select-field > select:focus-visible { border-color: var(--select-focus); }
+  .select-field > select:focus-visible { outline-color: var(--select-focus); }
+  .select-field--rail {
+    --select-ink: #edf0ff;
+    --select-bg: #202744;
+    --select-border: #596180;
+    --select-focus: #c4baff;
+    color-scheme: dark;
+  }
   .badge { @apply inline-flex w-fit items-center gap-1.5 rounded-full bg-muted-surface px-2.5 py-1 text-xs font-semibold text-muted; }
   .badge::before { @apply size-1.5 shrink-0 rounded-full bg-current content-['']; }
   .badge-good { @apply bg-success-soft text-success; }

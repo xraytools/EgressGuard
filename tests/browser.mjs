@@ -79,6 +79,21 @@ async function testDashboard(send, origin, code) {
     "; select.dispatchEvent(new Event('change', { bubbles: true })); })()",
   );
   const theme = () => evaluate("getComputedStyle(document.documentElement).colorScheme");
+  async function checkPrimaryHover(expectedBase, expectedHover) {
+    const selector = '#nodes [data-open-dialog="node-dialog"]';
+    const target = "document.querySelector(" + quoted(selector) + ")";
+    const colors = "(() => { const style = getComputedStyle(" + target + "); return [style.backgroundColor, style.color]; })()";
+    await wait("the primary background after switching themes", "getComputedStyle(" + target + ").backgroundColor === " + quoted(expectedBase));
+    const original = await evaluate(colors);
+    const point = await evaluate("(() => { const box = " + target + ".getBoundingClientRect(); return {x: box.x + box.width / 2, y: box.y + box.height / 2}; })()");
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await wait("the primary hover color", "getComputedStyle(" + target + ").backgroundColor === " + quoted(expectedHover));
+    assert.notEqual(expectedHover, original[0]);
+    assert.equal((await evaluate(colors))[1], original[1]);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+    await wait("the primary background to reset", "getComputedStyle(" + target + ").backgroundColor === " + quoted(original[0]));
+  }
+
   const openDialog = (id) => wait("the " + id + " dialog", "document.getElementById(" + quoted(id) + ")?.open");
   const closeDialog = (id) => click("#" + id + " [data-close-dialog]");
 
@@ -98,6 +113,8 @@ async function testDashboard(send, origin, code) {
 
   assert.equal(await theme(), "light");
   assert.equal(await evaluate(visibleThemePicker + ".value"), "system");
+  assert.equal(await evaluate("getComputedStyle(" + visibleThemePicker + ").appearance"), "none");
+  assert.equal(await evaluate("document.querySelector('#nodes').hidden"), true);
   await systemTheme("dark");
   assert.equal(await theme(), "dark");
   await chooseTheme("light");
@@ -110,6 +127,13 @@ async function testDashboard(send, origin, code) {
   assert.equal(await theme(), "dark");
 
   await navigate("nodes");
+  assert.equal(await evaluate("document.querySelector('#overview').hidden"), true);
+  assert.equal(await evaluate("document.querySelector('#nodes').hidden"), false);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-status-filter]')).appearance"), "none");
+  await checkPrimaryHover("rgb(173, 164, 255)", "rgb(196, 186, 255)");
+  await chooseTheme("light");
+  await checkPrimaryHover("rgb(71, 53, 208)", "rgb(56, 38, 180)");
+  await chooseTheme("system");
   await setField("#nodes [data-search]", "Frank");
   assert.equal(await evaluate("document.querySelectorAll('#nodes [data-row]:not([hidden])').length"), 1);
   await setField("#nodes [data-search]", "");
@@ -122,6 +146,8 @@ async function testDashboard(send, origin, code) {
   await click('#node-dialog [value="create-node"]');
   await openDialog("key-dialog");
   assert.equal(await evaluate("document.querySelector('#generated-key').value.length"), 64);
+  assert.equal(await evaluate("document.querySelector('#node-install-command').value.includes('@ install --node --ip=192.0.2.42 --port=8787 --key=')"), true);
+  assert.equal(await evaluate("document.querySelector('#node-install-command').value.endsWith(document.querySelector('#generated-key').value)"), true);
   await closeDialog("key-dialog");
   await wait("the new node row", "document.querySelector('[data-label=\"Browser fixture\"]') !== null");
 

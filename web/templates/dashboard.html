@@ -33,7 +33,7 @@
 
     {{if .Notice}}{{if not .Key}}<p class="rounded-xl border border-warning bg-warning-soft px-4 py-3 text-sm font-medium text-warning" role="status">{{.Notice}}</p>{{end}}{{end}}
 
-    <section id="overview" data-view="overview" aria-labelledby="overview-title" class="grid gap-4">
+    <section id="overview" data-view="overview" {{if ne .View "overview"}}hidden{{end}} aria-labelledby="overview-title" class="grid gap-4">
       <div class="hero flex flex-wrap items-end justify-between gap-5">
         <div>
           <h1 id="overview-title" class="text-3xl font-semibold tracking-tight sm:text-4xl">Policy overview</h1>
@@ -43,23 +43,23 @@
             <span class="rounded-md border border-white/20 px-2 py-1 text-xs">Revision {{template "revision" .Revision}}</span>
           </div>
         </div>
-        <a class="button border-white/25 bg-white/10 text-white hover:bg-white/20" href="#nodes">{{template "icon" "nodes"}} Open nodes</a>
+        <a class="button button-on-hero" href="#nodes">{{template "icon" "nodes"}} Open nodes</a>
       </div>
       <div class="grid grid-cols-3 gap-2.5 sm:gap-4">
         <a class="panel flex min-w-0 items-start gap-3 p-3 hover:border-accent sm:p-4" href="#domains"><span class="hidden rounded-lg bg-accent-soft p-2 text-accent sm:block">{{template "icon" "domains"}}</span><span class="min-w-0"><span class="block text-xs font-medium text-muted">Domains</span><strong class="mt-1 block text-2xl font-semibold tabular-nums">{{len .Domains}}</strong></span></a>
-        <a class="panel flex min-w-0 items-start gap-3 p-3 hover:border-accent sm:p-4" href="#addresses"><span class="hidden rounded-lg bg-success-soft p-2 text-success sm:block">{{template "icon" "addresses"}}</span><span class="min-w-0"><span class="block text-xs font-medium text-muted">Blocked IPs</span><strong class="mt-1 block text-2xl font-semibold tabular-nums">{{.BlockedCount}}</strong></span></a>
+        <a class="panel flex min-w-0 items-start gap-3 p-3 hover:border-accent sm:p-4" href="#addresses"><span class="hidden rounded-lg bg-success-soft p-2 text-success sm:block">{{template "icon" "addresses"}}</span><span class="min-w-0"><span class="block text-xs font-medium text-muted">Blocked destinations</span><strong class="mt-1 block text-2xl font-semibold tabular-nums">{{.BlockedCount}}</strong></span></a>
         <a class="panel flex min-w-0 items-start gap-3 p-3 hover:border-accent sm:p-4" href="#nodes"><span class="hidden rounded-lg bg-warning-soft p-2 text-warning sm:block">{{template "icon" "nodes"}}</span><span class="min-w-0"><span class="block text-xs font-medium text-muted">Remote nodes</span><strong class="mt-1 block text-2xl font-semibold tabular-nums">{{len .Nodes}}</strong></span></a>
       </div>
     </section>
 
-    <section id="nodes" data-view="overview nodes" class="panel" aria-labelledby="nodes-title">
+    <section id="nodes" data-view="nodes" {{if ne .View "nodes"}}hidden{{end}} class="panel" aria-labelledby="nodes-title">
       <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
         <div><h2 id="nodes-title" class="text-xl font-semibold tracking-tight">Nodes</h2><p class="mt-1 text-sm text-muted">Policy delivery and firewall status</p></div>
         <button class="button button-primary" type="button" data-open-dialog="node-dialog">{{template "icon" "plus"}} Add node</button>
       </header>
       <div class="flex flex-wrap gap-2 p-4 sm:p-5" data-filter="nodes">
         <label class="min-w-40 flex-1 sm:max-w-xs"><span class="sr-only">Search nodes</span><input class="input" type="search" data-search placeholder="Search nodes"></label>
-        <label><span class="sr-only">Filter by status</span><select class="input" data-status-filter><option value="">All statuses</option><option>Applied</option><option>Pending</option><option>Error</option><option>Revoked</option></select></label>
+        <label class="select-field"><span class="sr-only">Filter by status</span><select data-status-filter><option value="">All statuses</option><option>Applied</option><option>Pending</option><option>Error</option><option>Revoked</option></select></label>
       </div>
       <table class="inventory w-full" aria-label="Policy status by node">
         <thead><tr><th scope="col">Node</th><th scope="col">Status</th><th scope="col">Last request</th><th scope="col">Last applied</th><th scope="col">Revision</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -98,7 +98,7 @@
       <p class="border-t border-line p-4 text-sm text-muted" role="status" data-filter-empty hidden>No nodes match the current filters.</p>
     </section>
 
-    <section id="domains" data-view="domains" class="panel" aria-labelledby="domains-title">
+    <section id="domains" data-view="domains" {{if ne .View "domains"}}hidden{{end}} class="panel" aria-labelledby="domains-title">
       <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
         <div><h2 id="domains-title" class="text-xl font-semibold tracking-tight">Domains</h2><p class="mt-1 text-sm text-muted">Resolve domain names into blocked IPv4 and IPv6 destinations.</p></div>
         <button class="button button-primary" type="button" data-open-dialog="domain-dialog">{{template "icon" "plus"}} Add domain</button>
@@ -132,10 +132,10 @@
       <p class="border-t border-line p-4 text-sm text-muted" role="status" data-filter-empty hidden>No domains match your search.</p>
     </section>
 
-    <section id="addresses" data-view="addresses" class="grid gap-4">
+    <section id="addresses" data-view="addresses" {{if ne .View "addresses"}}hidden{{end}} class="grid gap-4">
       <div class="panel">
         <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
-          <div><h2 class="text-xl font-semibold tracking-tight">IP addresses</h2><p class="mt-1 text-sm text-muted">Manual blocks and destinations discovered through DNS.</p></div>
+          <div><h2 class="text-xl font-semibold tracking-tight">IP addresses</h2><p class="mt-1 text-sm text-muted">Manual IPv4 and IPv6 blocks, CIDR ranges and addresses discovered through DNS.</p></div>
           <button class="button button-primary" type="button" data-open-dialog="ip-dialog">{{template "icon" "plus"}} Add IP</button>
         </header>
         <div class="p-4 sm:p-5" data-filter="addresses"><label class="block sm:max-w-xs"><span class="sr-only">Search IP addresses</span><input class="input" type="search" data-search placeholder="Search address or domain"></label></div>
@@ -145,13 +145,13 @@
             {{range .Addresses}}
             <tr data-row data-label="{{.IP}} {{.Source}}">
               <th scope="row" class="card-heading font-mono text-sm wrap-anywhere">{{.IP}}</th>
-              <td><span class="cell-label">Source</span>{{if .Source}}<span class="wrap-anywhere">{{.Source}}</span>{{else}}<span class="badge">Manual</span>{{end}}</td>
+              <td><span class="cell-label">Source</span>{{if .Manual}}<span class="badge">Manual</span>{{end}}{{if .Source}} <span class="wrap-anywhere">{{.Source}}</span>{{end}}{{if .Excluded}} <span class="badge badge-pending">Excepted</span>{{end}}</td>
               <td>
                 <details class="menu"><summary aria-label="Actions for {{.IP}}">{{template "icon" "more"}}</summary>
                   <form class="menu-panel" method="post" action="/manage">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="value" value="{{.IP}}">
-                    {{if not .Source}}<button class="menu-item" name="action" value="remove-manual" data-confirm="Remove manual block?" data-detail="DNS rules can continue blocking this address.">Remove manual block</button>{{end}}
+                    {{if .Manual}}<button class="menu-item" name="action" value="remove-manual" data-confirm="Remove manual block?" data-detail="DNS rules can continue blocking this address.">Remove manual block</button>{{end}}
                     <button class="menu-item text-danger" name="action" value="exclude" data-confirm="Unblock this IP?" data-detail="An exception will allow this destination even if a blocked domain resolves to it.">Unblock IP</button>
                   </form>
                 </details>

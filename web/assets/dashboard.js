@@ -129,16 +129,18 @@
   const keyDialog = document.querySelector("[data-open-on-load]");
   if (keyDialog) {
     showDialog(keyDialog);
-    const key = keyDialog.querySelector("#generated-key");
     const status = keyDialog.querySelector("[data-copy-status]");
-    keyDialog.querySelector("[data-copy-key]").addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(key.value);
-        status.textContent = "Copied.";
-      } catch {
-        key.select();
-        status.textContent = "Key selected. Use your device’s copy shortcut.";
-      }
-    });
+    for (const button of keyDialog.querySelectorAll("[data-copy-field]")) {
+      button.addEventListener("click", async () => {
+        const field = document.getElementById(button.dataset.copyField);
+        try {
+          await navigator.clipboard.writeText(field.value);
+          status.textContent = "Copied.";
+        } catch {
+          field.select();
+          status.textContent = "Text selected. Use your device’s copy shortcut.";
+        }
+      });
+    }
   }
 })();
