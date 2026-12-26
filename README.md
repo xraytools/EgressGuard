@@ -4,11 +4,13 @@ EgressGuard is a centralized outbound traffic blocking tool for Linux. It resolv
 
 ## Install
 
-Run this command on your Linux server. The installer prompts you to choose central or node mode.
+Install the central server.
 
 ```bash
-egressguard_installer=$(curl -fsSL https://github.com/xraytools/EgressGuard/releases/latest/download/install.sh) && test -n "$egressguard_installer" && sudo bash -c "$egressguard_installer" -- install --repo xraytools/EgressGuard
+sudo bash -c "$(curl -fsSL https://github.com/xraytools/EgressGuard/releases/latest/download/install.sh)" @ install
 ```
+
+For a node, copy its install command from the central dashboard.
 
 ## Run
 
@@ -17,3 +19,7 @@ Open the interactive menu on your server.
 ```bash
 egressguard
 ```
+
+## License
+
+EgressGuard is licensed under the [GNU General Public License v3.0 only](LICENSE).
