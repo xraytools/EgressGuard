@@ -22,7 +22,8 @@ import (
 
 const defaultDataDir = "/var/lib/egressguard"
 const releaseManager = "/usr/local/lib/egressguard/install.sh"
-const usage = "Usage: egressguard {central|node|login|logout|enable-https|update|uninstall|version} [options]"
+const usage = `Usage: egressguard
+       egressguard {central|node|login|logout|enable-http|enable-https|update|uninstall|version} [options]`
 
 var version = "dev"
 
@@ -45,12 +46,18 @@ func notifyReady() error {
 
 func main() {
 	syscall.Umask(0077)
+	if len(os.Args) < 2 {
+		if !interactiveTerminal() {
+			fmt.Fprintln(os.Stderr, usage)
+			os.Exit(2)
+		}
+		if err := launchTerminalMenu(context.Background()); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
-	}
 	var err error
 	switch os.Args[1] {
 	case "central":
