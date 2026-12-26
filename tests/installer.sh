@@ -26,8 +26,19 @@ exit 0
 STUB
 cat > "$scratch/stubs/nft" <<'STUB'
 #!/usr/bin/env bash
-if [[ $* == 'list tables' ]]; then exit 0; fi
-exit 1
+case "$*" in
+    "list tables")
+        printf '%s\n' 'table inet unrelated'
+        if [[ -f $FIXTURE/egressguard-table ]]; then
+            printf '%s\n' 'table inet egressguard'
+        fi
+        ;;
+    "delete table inet egressguard")
+        printf '%s\n' "$*" >> "$FIXTURE/nft.log"
+        rm -f -- "$FIXTURE/egressguard-table"
+        ;;
+    *) exit 1 ;;
+esac
 STUB
 cat > "$scratch/stubs/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -75,6 +86,12 @@ make_release() {
     dir="$scratch/releases/$tag"
     mkdir "$dir"
     printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q\n' "$tag" > "$dir/egressguard-linux-amd64"
+    cat >> "$dir/egressguard-linux-amd64" <<'STUB'
+if [[ ${1:-} == enable-https ]]; then
+    touch "$FIXTURE/public-called"
+    exit "${FAIL_PUBLIC:-0}"
+fi
+STUB
     cp "$scratch/installer" "$dir/install.sh"
     cp "$project/deploy/egressguard-central.service" "$dir/"
     (cd "$dir" && sha256sum egressguard-linux-amd64 install.sh egressguard-central.service > SHA256SUMS)
@@ -109,4 +126,44 @@ if bash "$installed_manager" update --version v1.3.0; then
     exit 1
 fi
 cmp "$scratch/systemctl.log" "$scratch/before-tamper.log"
-printf '%s\n' 'Installer fixture passed: install, update, rollback with SQLite recovery, and checksum rejection.'
+rm -f -- "$metadata" "$environment" "$installed_manager" "$scratch/usr/local/bin/egressguard" \
+    "$scratch/etc/systemd/system/egressguard-central.service" "$scratch/active"
+rm -rf -- "$scratch/var/lib/egressguard"
+if env FAIL_PUBLIC=1 bash "$scratch/installer" install --repo fixture/EgressGuard --mode central; then
+    echo 'Public setup failure was incorrectly reported as a successful install.' >&2
+    exit 1
+fi
+test -f "$scratch/public-called"
+test -f "$scratch/active"
+grep -Fxq 'version=v1.0.0' "$metadata"
+grep -Fxq 'EGRESSGUARD_LISTEN=127.0.0.1:8787' "$environment"
+touch "$scratch/egressguard-table"
+touch "$scratch/etc/systemd/system/egressguard-https-renew.timer"
+touch "$scratch/etc/systemd/system/egressguard-https-renew.service"
+mkdir -p "$scratch/usr/local/lib/egressguard/certbot"
+if bash "$installed_manager" uninstall </dev/null; then
+    echo 'Uninstall ran without confirmation.' >&2
+    exit 1
+fi
+test -f "$scratch/active"
+test -f "$environment"
+bash "$installed_manager" uninstall --yes > "$scratch/uninstall.log"
+grep -Fxq 'delete table inet egressguard' "$scratch/nft.log"
+grep -Fxq 'stop egressguard-https-renew.timer' "$scratch/systemctl.log"
+grep -Fxq 'stop egressguard-https-renew.service' "$scratch/systemctl.log"
+grep -Fxq 'stop egressguard-central.service' "$scratch/systemctl.log"
+test ! -e "$scratch/usr/local/bin/egressguard"
+test ! -e "$installed_manager"
+test ! -e "$scratch/usr/local/lib/egressguard/certbot"
+test ! -e "$scratch/etc/egressguard"
+test ! -e "$scratch/var/lib/egressguard"
+test ! -e "$scratch/active"
+test ! -e "$scratch/etc/systemd/system/egressguard-central.service"
+grep -hFxq 'version=v1.0.0' "$scratch"/etc/egressguard.backup.*/egressguard/release.conf
+grep -hFxq 'original data' "$scratch"/var/lib/egressguard.backup.*/egressguard/central.sqlite
+rm -f -- "$scratch/public-called"
+bash "$scratch/installer" install --repo fixture/EgressGuard --mode central --local
+test ! -e "$scratch/public-called"
+test -f "$scratch/active"
+grep -Fxq 'EGRESSGUARD_LISTEN=127.0.0.1:8787' "$environment"
+printf '%s\n' 'Installer fixture passed: install, update, rollback, checksum rejection, HTTPS fallback, archive uninstall and local reinstall.'

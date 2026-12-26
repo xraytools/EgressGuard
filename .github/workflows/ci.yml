@@ -32,6 +32,10 @@ jobs:
           npm ci --prefix tooling/ui
           npm run --prefix tooling/ui build
           git diff --exit-code -- web/assets/app.css
+      - name: Test installer and uninstaller
+        run: |
+          bash -n install.sh
+          bash tests/installer.sh
       - name: Run Go and Chrome tests
         env:
           EGRESSGUARD_BROWSER_TEST: '1'
