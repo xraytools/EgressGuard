@@ -43,6 +43,10 @@ STUB
 cat > "$scratch/stubs/curl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ " $* " == *' --head '* ]]; then
+    cat >/dev/null
+    exit "${FAIL_PAIR:-0}"
+fi
 while (($#)); do
     case "$1" in
         https://*) url=$1; shift ;;
@@ -62,7 +66,7 @@ cat > "$scratch/stubs/systemctl" <<'STUB'
 set -eu
 printf '%s\n' "$*" >> "$FIXTURE/systemctl.log"
 case "$1" in
-    start)
+    start|restart)
         version=$("$FIXTURE/usr/local/bin/egressguard" --version)
         state=$FIXTURE/var/lib/egressguard
         mkdir -p "$state"
@@ -85,16 +89,33 @@ make_release() {
     local tag=$1 dir
     dir="$scratch/releases/$tag"
     mkdir "$dir"
-    printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q\n' "$tag" > "$dir/egressguard-linux-amd64"
+    printf '#!/usr/bin/env bash\nif [[ $1 == --version ]]; then printf "%%s\\n" %q; fi\n' "$tag" > "$dir/egressguard-linux-amd64"
     cat >> "$dir/egressguard-linux-amd64" <<'STUB'
 if [[ ${1:-} == enable-https ]]; then
     touch "$FIXTURE/public-called"
     exit "${FAIL_PUBLIC:-0}"
 fi
 STUB
+    if [[ $tag != v1.0.0 ]]; then
+        for mode in central node; do
+            printf 'if [[ $1 == service-unit && $2 == %s ]]; then cat <<\047UNIT\047\n' "$mode" >> "$dir/egressguard-linux-amd64"
+            cat "$project/deploy/egressguard-$mode.service" >> "$dir/egressguard-linux-amd64"
+            if [[ $tag == v1.2.0 ]]; then
+                printf '# failing release unit\n' >> "$dir/egressguard-linux-amd64"
+            fi
+            printf 'UNIT\nfi\n' >> "$dir/egressguard-linux-amd64"
+        done
+    fi
     cp "$scratch/installer" "$dir/install.sh"
-    cp "$project/deploy/egressguard-central.service" "$dir/"
-    (cd "$dir" && sha256sum egressguard-linux-amd64 install.sh egressguard-central.service > SHA256SUMS)
+    if [[ $tag == v1.0.0 ]]; then
+        cp "$project/deploy/egressguard-central.service" "$project/deploy/egressguard-node.service" "$dir/"
+    fi
+    (
+        cd "$dir"
+        files=(egressguard-linux-amd64 install.sh)
+        if [[ $tag == v1.0.0 ]]; then files+=(egressguard-central.service egressguard-node.service); fi
+        sha256sum "${files[@]}" > SHA256SUMS
+    )
 }
 for tag in v1.0.0 v1.1.0 v1.2.0 v1.3.0; do make_release "$tag"; done
 
@@ -106,6 +127,7 @@ grep -Fxq 'version=v1.0.0' "$metadata"
 cp "$environment" "$scratch/saved-env"
 bash "$installed_manager" update --version v1.1.0
 grep -Fxq 'version=v1.1.0' "$metadata"
+cmp "$project/deploy/egressguard-central.service" "$scratch/etc/systemd/system/egressguard-central.service"
 cmp "$environment" "$scratch/saved-env"
 
 if bash "$installed_manager" update --version v1.2.0; then
@@ -116,6 +138,7 @@ grep -Fxq 'version=v1.1.0' "$metadata"
 test "$("$scratch/usr/local/bin/egressguard" --version)" = v1.1.0
 grep -Fxq 'original data' "$scratch/var/lib/egressguard/central.sqlite"
 test ! -e "$scratch/var/lib/egressguard/central.sqlite-wal"
+cmp "$project/deploy/egressguard-central.service" "$scratch/etc/systemd/system/egressguard-central.service"
 test -f "$scratch/active"
 cmp "$environment" "$scratch/saved-env"
 
@@ -129,7 +152,7 @@ cmp "$scratch/systemctl.log" "$scratch/before-tamper.log"
 rm -f -- "$metadata" "$environment" "$installed_manager" "$scratch/usr/local/bin/egressguard" \
     "$scratch/etc/systemd/system/egressguard-central.service" "$scratch/active"
 rm -rf -- "$scratch/var/lib/egressguard"
-env FAIL_PUBLIC=1 bash "$scratch/installer" install --repo fixture/EgressGuard --mode central
+env FAIL_PUBLIC=1 bash -c "$(cat "$scratch/installer")" @ install --repo fixture/EgressGuard
 test ! -e "$scratch/public-called"
 test -f "$scratch/active"
 grep -Fxq 'version=v1.0.0' "$metadata"
@@ -161,7 +184,7 @@ test ! -e "$scratch/etc/systemd/system/egressguard-central.service"
 grep -hFxq 'version=v1.0.0' "$scratch"/etc/egressguard.backup.*/egressguard/release.conf
 grep -hFxq 'original data' "$scratch"/var/lib/egressguard.backup.*/egressguard/central.sqlite
 rm -f -- "$scratch/public-called"
-bash "$scratch/installer" install --repo fixture/EgressGuard --mode central --local
+bash "$scratch/installer" install --repo fixture/EgressGuard --local
 test ! -e "$scratch/public-called"
 test -f "$scratch/active"
 grep -Fxq 'EGRESSGUARD_LISTEN=127.0.0.1:8787' "$environment"
@@ -173,4 +196,20 @@ fi
 test -f "$scratch/public-called"
 test -f "$scratch/active"
 grep -Fxq 'EGRESSGUARD_LISTEN=127.0.0.1:8787' "$environment"
-printf '%s\n' 'Installer fixture passed: default HTTP, explicit HTTPS fallback, install, update, rollback, checksum rejection, archive uninstall and local reinstall.'
+bash "$installed_manager" uninstall --yes > /dev/null
+key=$(printf 'a%.0s' {1..64})
+printf '\n' | bash "$scratch/installer" install --repo fixture/EgressGuard --version v1.1.0 --node --ip=192.0.2.9 --key="$key"
+node_env="$scratch/etc/egressguard/node.env"
+cmp "$project/deploy/egressguard-node.service" "$scratch/etc/systemd/system/egressguard-node.service"
+grep -Fxq 'EGRESSGUARD_CENTRAL_URL=http://192.0.2.9:8787' "$node_env"
+grep -Fxq "EGRESSGUARD_NODE_KEY=$key" "$node_env"
+bash "$installed_manager" install --node --ip=2001:db8::1 --port=9443 --key="$key" --https
+grep -Fxq 'EGRESSGUARD_CENTRAL_URL=https://[2001:db8::1]:9443' "$node_env"
+grep -Fxq 'restart egressguard-node.service' "$scratch/systemctl.log"
+cp "$node_env" "$scratch/node-before-failed-pair"
+if env FAIL_PAIR=22 bash "$installed_manager" install --node --ip=192.0.2.9 --port=8080 --key="$key"; then
+    echo 'Node reconfiguration accepted rejected credentials.' >&2
+    exit 1
+fi
+cmp "$node_env" "$scratch/node-before-failed-pair"
+printf '%s\n' 'Installer fixture passed: central default, HTTP node onboarding, re-pairing, update, rollback, and uninstall.'

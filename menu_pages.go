@@ -30,7 +30,7 @@ func egressGuardMenu() *menuPage {
 				title: "Enable direct HTTP", description: "Open the dashboard at http://SERVER-IP:8787.",
 				action: menuAction{
 					args: []string{"enable-http"}, privileged: true,
-					details: "No certificate or port 80 is needed. HTTP is unencrypted.\nLimit access to a trusted network or your IP. Remote nodes use HTTPS.",
+					details: "No certificate or port 80 is needed. HTTP is unencrypted.\nLimit access to a trusted network or your IP. HTTPS also protects node keys in transit.",
 					confirm: "Enable direct HTTP?",
 				},
 			},
@@ -38,7 +38,7 @@ func egressGuardMenu() *menuPage {
 				title: "Enable HTTPS", description: "Set up a public IP certificate and automatic renewal.",
 				action: menuAction{
 					args: []string{"enable-https"}, privileged: true,
-					details: "Use this for encrypted dashboard access and remote nodes.\nCertificate validation requires inbound TCP 80.\nFor an existing web server, use enable-https --webroot PATH.",
+					details: "Use this to encrypt dashboard traffic and node sync.\nCertificate validation requires inbound TCP 80.\nFor an existing web server, use enable-https --webroot PATH.",
 					confirm: "Configure HTTPS now?",
 				},
 			},
@@ -95,6 +95,28 @@ func egressGuardMenu() *menuPage {
 		},
 	}
 
+	install := &menuPage{
+		title: "Maintenance / Install", description: "Install this portable binary as a managed systemd service.",
+		entries: []menuEntry{
+			{
+				title: "Install central", description: "Install the dashboard and blocklist manager on this host.",
+				action: menuAction{
+					args: []string{"install"}, privileged: true,
+					details: "Central is the default installation. The dashboard starts on port 8787.",
+					confirm: "Install central on this host?",
+				},
+			},
+			{
+				title: "Install or pair node", description: "Apply a remote central server’s blocklist on this host.",
+				action: menuAction{
+					args: []string{"install", "--node"}, privileged: true,
+					details: "Enter the central host, port and node key. Use the dashboard’s copyable command for HTTPS or unattended setup.",
+					confirm: "Configure this host as a node?",
+				},
+			},
+		},
+	}
+
 	maintenance := &menuPage{
 		title: "Maintenance", description: "Manage the installed release and deployment.",
 		entries: []menuEntry{
@@ -118,6 +140,7 @@ func egressGuardMenu() *menuPage {
 					confirm: "Uninstall and archive data now?",
 				},
 			},
+			{title: "Install EgressGuard", description: "Install central or pair a node.", page: install},
 		},
 	}
 
@@ -127,7 +150,7 @@ func egressGuardMenu() *menuPage {
 			{title: "Web dashboard", description: "Login codes, sessions and HTTP or HTTPS access.", page: dashboard},
 			{title: "Services", description: "Status, logs and restart options for central and node.", page: services},
 			{title: "Firewall", description: "Read live rules and blocked IP sets.", page: firewall},
-			{title: "Maintenance", description: "Version, update and uninstall.", page: maintenance},
+			{title: "Maintenance", description: "Install, version, update and uninstall.", page: maintenance},
 		},
 	}
 }

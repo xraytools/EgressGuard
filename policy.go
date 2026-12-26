@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,7 +117,7 @@ func readSnapshot(path string) ([]string, string, error) {
 		if err = rows.Scan(&ip); err != nil {
 			return nil, "", err
 		}
-		if normalized, err := parseIP(ip); err != nil || normalized != ip {
+		if normalized, err := parseDestination(ip); err != nil || normalized != ip {
 			return nil, "", fmt.Errorf("invalid IP in snapshot")
 		}
 		ips = append(ips, ip)
@@ -150,14 +149,18 @@ func (f *firewall) run(ctx context.Context, input string, args ...string) ([]byt
 	return output, nil
 }
 
-func nftBatch(ips []string, exists bool) string {
+func nftBatch(ips []string, exists, replace bool) (string, error) {
 	var commands bytes.Buffer
+	if exists && replace {
+		fmt.Fprintf(&commands, "delete table inet %s\n", tableName)
+		exists = false
+	}
 	if exists {
 		fmt.Fprintf(&commands, "flush set inet %[1]s blocked_v4\nflush set inet %[1]s blocked_v6\n", tableName)
 	} else {
 		fmt.Fprintf(&commands, `add table inet %[1]s
-add set inet %[1]s blocked_v4 { type ipv4_addr; }
-add set inet %[1]s blocked_v6 { type ipv6_addr; }
+add set inet %[1]s blocked_v4 { type ipv4_addr; flags interval; auto-merge; }
+add set inet %[1]s blocked_v6 { type ipv6_addr; flags interval; auto-merge; }
 add chain inet %[1]s output { type filter hook output priority -10; policy accept; }
 add chain inet %[1]s forward { type filter hook forward priority -10; policy accept; }
 add rule inet %[1]s output ip daddr @blocked_v4 counter drop
@@ -168,7 +171,14 @@ add rule inet %[1]s forward ip6 daddr @blocked_v6 counter drop
 	}
 	var v4, v6 []string
 	for _, ip := range ips {
-		if netip.MustParseAddr(ip).Is4() {
+		if normalized, err := parseDestination(ip); err != nil || normalized != ip {
+			return "", fmt.Errorf("invalid firewall destination")
+		}
+		prefix, err := destinationPrefix(ip)
+		if err != nil {
+			return "", fmt.Errorf("invalid firewall destination: %w", err)
+		}
+		if prefix.Addr().Is4() {
 			v4 = append(v4, ip)
 		} else {
 			v6 = append(v6, ip)
@@ -180,7 +190,7 @@ add rule inet %[1]s forward ip6 daddr @blocked_v6 counter drop
 	if len(v6) > 0 {
 		fmt.Fprintf(&commands, "add element inet %s blocked_v6 { %s }\n", tableName, strings.Join(v6, ", "))
 	}
-	return commands.String()
+	return commands.String(), nil
 }
 
 func (f *firewall) apply(ctx context.Context, ips []string, rev string) error {
@@ -207,7 +217,11 @@ func (f *firewall) apply(ctx context.Context, ips []string, rev string) error {
 	if exists && f.applied == rev {
 		return nil
 	}
-	if _, err = f.run(ctx, nftBatch(ips, exists), "-f", "-"); err != nil {
+	batch, err := nftBatch(ips, exists, f.applied == "")
+	if err != nil {
+		return err
+	}
+	if _, err = f.run(ctx, batch, "-f", "-"); err != nil {
 		return err
 	}
 	f.applied = rev

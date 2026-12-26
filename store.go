@@ -19,17 +19,41 @@ CREATE TABLE IF NOT EXISTS domains (
  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, interval_seconds INTEGER NOT NULL,
  next_check INTEGER NOT NULL DEFAULT 0, last_check INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS targets (
+ id INTEGER PRIMARY KEY, destination TEXT NOT NULL UNIQUE, manual INTEGER NOT NULL DEFAULT 0,
+ excluded INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS domain_targets (
+ domain_id INTEGER NOT NULL REFERENCES domains(id) ON DELETE CASCADE,
+ target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+ PRIMARY KEY (domain_id, target_id)
+);
+CREATE INDEX IF NOT EXISTS domain_targets_lookup ON domain_targets(target_id);
+CREATE TABLE IF NOT EXISTS nodes (
+ id TEXT PRIMARY KEY NOT NULL, name TEXT UNIQUE NOT NULL, key_hash TEXT UNIQUE NOT NULL,
+ active INTEGER NOT NULL DEFAULT 1, last_seen INTEGER NOT NULL DEFAULT 0,
+ applied_at INTEGER NOT NULL DEFAULT 0, revision TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT ''
+);
+`
+
+const migrateTargets = `
 CREATE TABLE IF NOT EXISTS domain_ips (
  domain_id INTEGER NOT NULL REFERENCES domains(id) ON DELETE CASCADE, ip TEXT NOT NULL,
  PRIMARY KEY (domain_id, ip)
 );
 CREATE TABLE IF NOT EXISTS manual_ips (ip TEXT PRIMARY KEY NOT NULL);
 CREATE TABLE IF NOT EXISTS exceptions (ip TEXT PRIMARY KEY NOT NULL);
-CREATE TABLE IF NOT EXISTS nodes (
- id TEXT PRIMARY KEY NOT NULL, name TEXT UNIQUE NOT NULL, key_hash TEXT UNIQUE NOT NULL,
- active INTEGER NOT NULL DEFAULT 1, last_seen INTEGER NOT NULL DEFAULT 0,
- applied_at INTEGER NOT NULL DEFAULT 0, revision TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT ''
-);
+
+INSERT INTO targets(destination, manual, excluded)
+ SELECT ip, EXISTS(SELECT 1 FROM manual_ips WHERE manual_ips.ip=all_targets.ip),
+  EXISTS(SELECT 1 FROM exceptions WHERE exceptions.ip=all_targets.ip)
+ FROM (SELECT ip FROM manual_ips UNION SELECT ip FROM domain_ips UNION SELECT ip FROM exceptions) all_targets;
+INSERT INTO domain_targets(domain_id,target_id)
+ SELECT domain_id,targets.id FROM domain_ips JOIN targets ON destination=domain_ips.ip;
+DROP TABLE domain_ips;
+DROP TABLE manual_ips;
+DROP TABLE exceptions;
+PRAGMA user_version=1;
 `
 
 type domain struct {
@@ -39,7 +63,12 @@ type domain struct {
 	LastCheck int64
 	Error     string
 }
-type address struct{ IP, Source string }
+type address struct {
+	IP, Source string
+	Manual     bool
+	Excluded   bool
+	Blocking   bool
+}
 type node struct {
 	ID, Name, Revision, Error string
 	Active                    bool
@@ -73,13 +102,30 @@ func openStore(path string) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(schema); err != nil {
+	s := &store{db}
+	err = s.tx(func(tx *sql.Tx) error {
+		var version int
+		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
+		if version > 1 {
+			return fmt.Errorf("unsupported central database schema version %d", version)
+		}
+		if _, err := tx.Exec(schema); err != nil {
+			return err
+		}
+		if version == 0 {
+			_, err := tx.Exec(migrateTargets)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &store{db}, nil
+	return s, nil
 }
-
 func parseIP(value string) (string, error) {
 	ip, err := netip.ParseAddr(strings.TrimSpace(value))
 	if err != nil || ip.Zone() != "" {
@@ -134,43 +180,54 @@ func (s *store) domains(due bool) ([]domain, error) {
 	return result, rows.Err()
 }
 
-func (s *store) addresses(effective bool) ([]address, error) {
-	query := `SELECT ip, '' AS source FROM manual_ips UNION ALL
- SELECT ip, name FROM domain_ips JOIN domains ON domains.id=domain_ips.domain_id`
-	if effective {
-		query = `SELECT DISTINCT ip,'' FROM (` + query + `) AS all_ips WHERE ip NOT IN (SELECT ip FROM exceptions)`
-	}
-	rows, err := s.db.Query(query + " ORDER BY 1,2")
+func (s *store) addresses() ([]address, error) {
+	rows, err := s.db.Query(`SELECT destination,manual,excluded,COALESCE(
+   (SELECT group_concat(name, ', ') FROM (
+    SELECT name FROM domain_targets JOIN domains ON domains.id=domain_id
+     WHERE target_id=targets.id ORDER BY name)), '')
+  FROM targets ORDER BY destination`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var result []address
 	for rows.Next() {
-		var a address
-		if err := rows.Scan(&a.IP, &a.Source); err != nil {
+		var item address
+		if err := rows.Scan(&item.IP, &item.Manual, &item.Excluded, &item.Source); err != nil {
 			return nil, err
 		}
-		result = append(result, a)
+		item.Blocking = item.Manual || item.Source != ""
+		result = append(result, item)
 	}
 	return result, rows.Err()
 }
 
-func (s *store) exclusions() ([]string, error) {
-	rows, err := s.db.Query("SELECT ip FROM exceptions ORDER BY ip")
+func (s *store) effectiveIPs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT destination,excluded,
+  manual OR EXISTS(SELECT 1 FROM domain_targets WHERE target_id=targets.id)
+  FROM targets`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []string
+	var blocks, exceptions []string
 	for rows.Next() {
-		var ip string
-		if err := rows.Scan(&ip); err != nil {
+		var destination string
+		var excluded, blocked bool
+		if err := rows.Scan(&destination, &excluded, &blocked); err != nil {
 			return nil, err
 		}
-		result = append(result, ip)
+		if excluded {
+			exceptions = append(exceptions, destination)
+		}
+		if blocked {
+			blocks = append(blocks, destination)
+		}
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return effectiveDestinations(blocks, exceptions)
 }
 
 func (s *store) nodes() ([]node, error) {
@@ -220,39 +277,64 @@ func (s *store) refresh(ctx context.Context, d domain) error {
 		if err != nil || changed == 0 || resolveErr != nil {
 			return err
 		}
-		if _, err = tx.Exec("DELETE FROM domain_ips WHERE domain_id=?", d.ID); err != nil {
+		return saveResolvedTargets(tx, d.ID, resolved)
+	})
+}
+
+func saveResolvedTargets(tx *sql.Tx, domainID int64, resolved []string) error {
+	if _, err := tx.Exec("DELETE FROM domain_targets WHERE domain_id=?", domainID); err != nil {
+		return err
+	}
+	for _, ip := range resolved {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO targets(destination) VALUES(?)", ip); err != nil {
 			return err
 		}
-		for _, ip := range resolved {
-			if _, err = tx.Exec("INSERT OR IGNORE INTO domain_ips(domain_id,ip) VALUES(?,?)", d.ID, ip); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO domain_targets(domain_id,target_id)
+    SELECT ?, id FROM targets WHERE destination=?`, domainID, ip); err != nil {
+			return err
 		}
-		return nil
+	}
+	return pruneTargets(tx)
+}
+
+func pruneTargets(tx *sql.Tx) error {
+	_, err := tx.Exec(`DELETE FROM targets WHERE manual=0 AND excluded=0 AND
+  NOT EXISTS(SELECT 1 FROM domain_targets WHERE target_id=targets.id)`)
+	return err
+}
+
+func (s *store) removeDomain(name string) error {
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("DELETE FROM domains WHERE name=?", name); err != nil {
+			return err
+		}
+		return pruneTargets(tx)
 	})
 }
 
 func (s *store) setIP(action, raw string) error {
-	ip, err := parseIP(raw)
+	ip, err := parseDestination(raw)
 	if err != nil {
 		return err
 	}
 	return s.tx(func(tx *sql.Tx) error {
 		switch action {
 		case "add-ip":
-			if _, err := tx.Exec("DELETE FROM exceptions WHERE ip=?", ip); err != nil {
-				return err
-			}
-			_, err = tx.Exec("INSERT OR IGNORE INTO manual_ips(ip) VALUES(?)", ip)
+			_, err = tx.Exec(`INSERT INTO targets(destination,manual) VALUES(?,1)
+    ON CONFLICT(destination) DO UPDATE SET manual=1,excluded=0`, ip)
 		case "remove-manual":
-			_, err = tx.Exec("DELETE FROM manual_ips WHERE ip=?", ip)
+			_, err = tx.Exec("UPDATE targets SET manual=0 WHERE destination=?", ip)
 		case "exclude":
-			_, err = tx.Exec("INSERT OR IGNORE INTO exceptions(ip) VALUES(?)", ip)
+			_, err = tx.Exec(`INSERT INTO targets(destination,excluded) VALUES(?,1)
+    ON CONFLICT(destination) DO UPDATE SET excluded=1`, ip)
 		case "restore":
-			_, err = tx.Exec("DELETE FROM exceptions WHERE ip=?", ip)
+			_, err = tx.Exec("UPDATE targets SET excluded=0 WHERE destination=?", ip)
 		default:
-			err = fmt.Errorf("unknown address action")
+			return fmt.Errorf("unknown address action")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return pruneTargets(tx)
 	})
 }

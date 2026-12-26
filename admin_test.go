@@ -142,18 +142,23 @@ func TestPublicHTTPDashboardSignIn(t *testing.T) {
 	}
 }
 
-func TestRemoteHTTPDoesNotExposeNodeAPI(t *testing.T) {
+func TestNodeAPIAuthenticatesHTTPAndHTTPS(t *testing.T) {
 	c := testCentral(t)
 	key := strings.Repeat("a", 64)
 	if _, err := c.db.Exec("INSERT INTO nodes(id, name, key_hash) VALUES(?, ?, ?)", "test", "test", tokenHash(key)); err != nil {
 		t.Fatal(err)
 	}
 	handler := c.handler()
+	unauthorized := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "http://198.51.100.10:8787/v1/snapshot", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated HTTP request returned %d", unauthorized.Code)
+	}
 	for _, scenario := range []struct {
 		url, remote string
 		want        int
 	}{
-		{"http://198.51.100.10:8787/v1/snapshot", "192.0.2.1:1234", http.StatusForbidden},
+		{"http://198.51.100.10:8787/v1/snapshot", "192.0.2.1:1234", http.StatusOK},
 		{"http://127.0.0.1:8787/v1/snapshot", "127.0.0.1:1234", http.StatusOK},
 		{"https://guard.example/v1/snapshot", "192.0.2.1:1234", http.StatusOK},
 	} {

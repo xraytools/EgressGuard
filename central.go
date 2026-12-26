@@ -23,6 +23,7 @@ type central struct {
 	dir, csrf      string
 	access         adminAccess
 	publicHTTP     bool
+	dashboardURL   string
 	firewall       *firewall
 	notifyApply    chan struct{}
 	notifyDNS      chan struct{}
@@ -49,18 +50,6 @@ func wakeWorker(ch chan struct{}) {
 	case ch <- struct{}{}:
 	default:
 	}
-}
-
-func (c *central) effectiveIPs() ([]string, error) {
-	records, err := c.addresses(true)
-	if err != nil {
-		return nil, err
-	}
-	ips := make([]string, 0, len(records))
-	for _, a := range records {
-		ips = append(ips, a.IP)
-	}
-	return ips, nil
 }
 
 type localPolicyStatus struct {
@@ -182,10 +171,6 @@ func (c *central) handler() http.Handler {
 
 func (c *central) nodeOnly(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil && !requestFromLoopback(r) {
-			http.Error(w, "Remote node API requires HTTPS", http.StatusForbidden)
-			return
-		}
 		scheme, key, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || !validKey(key) {
 			http.Error(w, "Authentication required", http.StatusUnauthorized)
@@ -287,23 +272,32 @@ type page struct {
 	Local                       localPolicyStatus
 	CSRF, Revision, Key, Notice string
 	View                        string
+	NodeInstall                 string
 }
 
 func (c *central) show(w http.ResponseWriter, r *http.Request) { c.render(w, "", "", "overview") }
-func (c *central) render(w http.ResponseWriter, key, notice, view string) {
+func (c *central) render(w http.ResponseWriter, key, notice, view string, installCommand ...string) {
 	data := page{CSRF: c.csrf, Key: key, Notice: notice, View: view}
+	if len(installCommand) > 0 {
+		data.NodeInstall = installCommand[0]
+	}
 	var err error
 	if data.Domains, err = c.domains(false); err != nil {
 		serverError(w, err)
 		return
 	}
-	if data.Addresses, err = c.addresses(false); err != nil {
+	addresses, err := c.addresses()
+	if err != nil {
 		serverError(w, err)
 		return
 	}
-	if data.Exceptions, err = c.exclusions(); err != nil {
-		serverError(w, err)
-		return
+	for _, target := range addresses {
+		if target.Blocking {
+			data.Addresses = append(data.Addresses, target)
+		}
+		if target.Excluded {
+			data.Exceptions = append(data.Exceptions, target.IP)
+		}
 	}
 	if data.Nodes, err = c.nodes(); err != nil {
 		serverError(w, err)
@@ -351,9 +345,9 @@ func (c *central) manage(w http.ResponseWriter, r *http.Request) {
 			wakeWorker(c.notifyDNS)
 		}
 	case "remove-domain":
-		_, err = c.db.Exec("DELETE FROM domains WHERE name=?", value)
+		err = c.removeDomain(value)
 	case "add-ip", "remove-manual", "exclude", "restore":
-		if _, parseErr := parseIP(value); parseErr != nil {
+		if _, parseErr := parseDestination(value); parseErr != nil {
 			c.render(w, "", parseErr.Error(), view)
 			return
 		}
@@ -394,7 +388,7 @@ func (c *central) manage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		c.render(w, key, "", view)
+		c.render(w, key, "", view, c.nodeInstallCommand(r, key))
 		return
 	case "revoke-node":
 		_, err = c.db.Exec("UPDATE nodes SET active=0 WHERE name=?", value)

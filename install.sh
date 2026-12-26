@@ -2,6 +2,9 @@
 set -Eeuo pipefail
 umask 077
 
+# Parse the complete installer before running a piped download.
+{
+
 config_dir=/etc/egressguard
 state_dir=/var/lib/egressguard
 backup_dir=/var/lib/egressguard-updates
@@ -14,11 +17,13 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
 Usage:
-  sudo bash install.sh install --repo OWNER/REPO [--mode central|node] [--version vX.Y.Z] [--local|--public]
+  sudo egressguard install
+  sudo egressguard install --node [--ip=HOST] [--port=PORT] [--key=KEY] [--https]
+  sudo bash install.sh install [--node] [--repo OWNER/REPO] [--version vX.Y.Z] [--local|--public]
   sudo egressguard update [--version vX.Y.Z]
   sudo egressguard uninstall [--yes]
 
-Defaults to the latest stable GitHub release. Install prompts for the mode and its settings.
+Defaults to the latest stable release and central mode. Node mode prompts for missing connection settings.
 The updater keeps the current settings and rolls back if the new service fails readiness.
 Central installs use HTTP on port 8787 by default. Use --public to request HTTPS or --local for loopback.
 Uninstall stops the service and archives its configuration and data.
@@ -34,6 +39,7 @@ case "$action" in
     *) die 'Use install, update or uninstall. See --help.' ;;
 esac
 repo='' mode='' requested=latest access='' confirmed=0
+node_ip='' node_port='' supplied_key='' node_https=0
 while (($#)); do
     case "$1" in
         --repo|--mode|--version)
@@ -44,6 +50,28 @@ while (($#)); do
                 --version) requested=$2 ;;
             esac
             shift 2 ;;
+        --node)
+            [[ -z $mode || $mode == node ]] || die 'Conflicting install modes.'
+            mode=node
+            shift
+            ;;
+        --ip=*|--port=*|--key=*|--ip|--port|--key)
+            option=${1%%=*}
+            if [[ $1 == *=* ]]; then
+                value=${1#*=}
+                shift
+            else
+                (($# >= 2)) || die "Missing argument for $1."
+                value=$2
+                shift 2
+            fi
+            case "$option" in
+                --ip) node_ip=$value ;;
+                --port) node_port=$value ;;
+                --key) supplied_key=$value ;;
+            esac
+            ;;
+        --https) node_https=1; shift ;;
         --public|--local)
             [[ -z $access || $access == "${1#--}" ]] || die 'Choose either --public or --local.'
             access=${1#--}
@@ -56,13 +84,117 @@ while (($#)); do
 done
 [[ $EUID -eq 0 ]] || die 'Run with sudo.'
 [[ $(uname -s) == Linux ]] || die 'Installation requires Linux and systemd.'
-commands=(systemctl nft flock)
-if [[ $action != uninstall ]]; then
-    commands+=(curl sha256sum)
+ensure_install_tools() {
+    local command
+    local packages=()
+    command -v curl >/dev/null || packages+=(curl)
+    command -v nft >/dev/null || packages+=(nftables)
+    command -v flock >/dev/null || packages+=(util-linux)
+    command -v sha256sum >/dev/null || packages+=(coreutils)
+    if ((${#packages[@]})); then
+        printf 'Installing missing packages: %s\n' "${packages[*]}"
+        if command -v apt-get >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+        elif command -v dnf >/dev/null; then
+            dnf install -y "${packages[@]}"
+        else
+            die "Install these prerequisites first: ${packages[*]}"
+        fi
+    fi
+    for command in curl nft flock sha256sum; do
+        command -v "$command" >/dev/null || die "Missing prerequisite: $command."
+    done
+}
+
+read_setting() {
+    local variable=$1 label=$2 silent=${3:-0}
+    local options=(-r)
+    ((silent)) && options+=(-s)
+    if [[ -z ${BASH_SOURCE[0]:-} ]]; then
+        printf '%s' "$label" >&2
+        read "${options[@]}" "$variable" </dev/tty || die "Missing setting: $label"
+    else
+        read "${options[@]}" -p "$label" "$variable" || die "Missing setting: $label"
+    fi
+    if ((silent)); then printf '\n' >&2; fi
+}
+
+write_node_settings() {
+    local central_url node_key poll scheme
+    central_url=${EGRESSGUARD_CENTRAL_URL:-}
+    node_key=${supplied_key:-${EGRESSGUARD_NODE_KEY:-}}
+    poll=${EGRESSGUARD_POLL:-30s}
+    if [[ -z $central_url || -n $node_ip || -n $node_port || $node_https == 1 ]]; then
+        if [[ -z $node_ip ]]; then read_setting node_ip 'Central server IP or hostname: '; fi
+        if [[ -z $node_port ]]; then read_setting node_port 'Central server port [8787]: '; fi
+        node_port=${node_port:-8787}
+        [[ $node_port =~ ^[0-9]{1,5}$ ]] && ((10#$node_port > 0 && 10#$node_port <= 65535)) || die 'Invalid central port.'
+        node_port=$((10#$node_port))
+        node_ip=${node_ip#\[}
+        node_ip=${node_ip%\]}
+        if [[ $node_ip == *:* ]]; then
+            [[ $node_ip =~ ^[0-9A-Fa-f:.]+$ ]] || die 'Invalid central IPv6 address.'
+            node_ip="[$node_ip]"
+        else
+            [[ $node_ip =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || die 'Invalid central IP or hostname.'
+        fi
+        scheme=http
+        (( !node_https )) || scheme=https
+        central_url="$scheme://$node_ip:$node_port"
+    fi
+    if [[ -z $node_key ]]; then read_setting node_key 'Node API key: ' 1; fi
+    [[ $central_url == http://* || $central_url == https://* ]] || die 'Enter a central HTTP or HTTPS URL.'
+    [[ ! $central_url =~ [[:space:][:cntrl:]] && $central_url != *'"'* && $central_url != *"'"* && $central_url != *'\'* ]] ||
+        die 'Enter a central URL without spaces, quotes or backslashes.'
+    [[ $node_key =~ ^[a-fA-F0-9]{64}$ ]] || die 'Invalid node key.'
+    [[ $poll =~ ^[0-9]+[smh]$ ]] || die 'Use a polling interval such as 30s or 2m.'
+    printf 'EGRESSGUARD_CENTRAL_URL=%s\nEGRESSGUARD_NODE_KEY=%s\nEGRESSGUARD_POLL=%s\n' \
+        "$central_url" "$node_key" "$poll" > "$1"
+}
+
+configure_installed_node() (
+    local settings=$config_dir/node.env
+    staging=$(mktemp -d)
+    trap 'rm -rf -- "$staging"' EXIT
+    [[ -f $settings && -f $unit_dir/egressguard-node.service ]] || die 'Managed node settings are incomplete.'
+    write_node_settings "$staging/node.env"
+    local central_url node_key
+    central_url=$(sed -n 's/^EGRESSGUARD_CENTRAL_URL=//p' "$staging/node.env")
+    node_key=$(sed -n 's/^EGRESSGUARD_NODE_KEY=//p' "$staging/node.env")
+    # Keep the bearer key out of the curl command line.
+    if ! printf 'header = "Authorization: Bearer %s"\n' "$node_key" | curl -fsS --noproxy '*' \
+        --connect-timeout 8 --max-time 15 --head --output /dev/null --config - \
+        -- "${central_url%/}/v1/snapshot"; then
+        die 'Central rejected the node connection. Existing settings were preserved.'
+    fi
+    if ! cmp -s "$settings" "$staging/node.env"; then
+        cp -- "$settings" "$staging/original.env"
+        atomic_install "$staging/node.env" "$settings" 0600 || die 'Could not save node settings.'
+        if ! systemctl restart egressguard-node.service; then
+            atomic_install "$staging/original.env" "$settings" 0600 &&
+                systemctl restart egressguard-node.service || die 'Restart failed and the prior settings could not be restored.'
+            die 'Restart failed; restored the previous node settings.'
+        fi
+    else
+        systemctl start egressguard-node.service
+    fi
+    printf 'EgressGuard node is configured.\n'
+)
+
+command -v systemctl >/dev/null || die 'Installation requires systemd.'
+if [[ $action == install ]]; then
+    ensure_install_tools
+elif [[ $action == update ]]; then
+    for dependency in curl nft flock sha256sum; do
+        command -v "$dependency" >/dev/null || die "Missing prerequisite: $dependency."
+    done
+else
+    command -v nft >/dev/null && command -v flock >/dev/null || die 'Uninstall requires nft and flock.'
 fi
-for command in "${commands[@]}"; do
-    command -v "$command" >/dev/null || die "Missing prerequisite: $command."
-done
+if [[ $action != install && ( -n $node_ip || -n $node_port || -n $supplied_key || $node_https == 1 ) ]]; then
+    die 'Node connection options are only available with install --node.'
+fi
 exec 9>/run/lock/egressguard-release.lock
 flock -n 9 || die 'Another EgressGuard maintenance operation is running.'
 
@@ -137,7 +269,7 @@ case "$(uname -m)" in
     *) die "Unsupported architecture: $(uname -m)." ;;
 esac
 
-current='' saved_repo='' saved_mode=''
+current='' saved_repo='' saved_mode='' existing_node=0
 if [[ $action == update ]]; then
     [[ -z $repo && -z $mode ]] || die 'Updates use the repository and mode recorded at installation.'
     [[ -f $metadata ]] || die 'Managed installation metadata is missing.'
@@ -151,28 +283,30 @@ if [[ $action == update ]]; then
     repo=$saved_repo
     mode=$saved_mode
     valid_version "$current" || die 'Invalid installed version metadata.'
+elif [[ -f $metadata && $mode == node ]] && grep -Fxq 'mode=node' "$metadata"; then
+    existing_node=1
 elif [[ -e $metadata || -e $binary || -e $manager || -e $state_dir ||
         -e "$unit_dir/egressguard-central.service" || -e "$unit_dir/egressguard-node.service" ]]; then
     die 'An EgressGuard installation or state directory already exists. Use update for a managed installation.'
 fi
+repo=${repo:-xraytools/EgressGuard}
 valid_repo "$repo" || die 'Pass --repo OWNER/REPO for the EgressGuard GitHub repository.'
-if [[ -z $mode ]]; then
-    read -r -p 'Mode (central/node): ' mode || die 'Provide --mode central or --mode node.'
-fi
+mode=${mode:-central}
 [[ $mode == central || $mode == node ]] || die 'Mode must be central or node.'
 [[ -z $access || $mode == central ]] || die 'Access options apply only to central mode.'
+if [[ $mode == central && ( -n $node_ip || -n $node_port || -n $supplied_key || $node_https == 1 ) ]]; then
+    die 'Use --node with node connection options.'
+fi
 [[ $requested == latest ]] || valid_version "$requested" || die 'Version must look like v1.2.3.'
 unit="egressguard-$mode.service"
 unit_path="$unit_dir/$unit"
 env_path="$config_dir/$mode.env"
 if [[ $action == update ]]; then
     [[ -f $binary && -f $manager && -f $unit_path && -f $env_path ]] || die 'Managed installation files are incomplete.'
-elif [[ -e $env_path ]]; then
+elif [[ -e $env_path && $existing_node == 0 ]]; then
     die "Existing EgressGuard settings at $env_path."
 fi
 
-work=$(mktemp -d)
-backup='' changed=0 stopped=0 db_backed_up=0 started=0 enable_attempted=0 owned_table=0
 atomic_install() {
     local source=$1 destination=$2 permissions=$3 staged
     staged=$(mktemp "${destination}.XXXXXX")
@@ -181,6 +315,13 @@ atomic_install() {
         return 1
     fi
 }
+if ((existing_node)); then
+    configure_installed_node
+    exit 0
+fi
+
+work=$(mktemp -d)
+backup='' changed=0 stopped=0 db_backed_up=0 started=0 enable_attempted=0 owned_table=0
 restore_release() {
     local name
     if ((changed)); then
@@ -255,14 +396,26 @@ printf 'Downloading EgressGuard %s for Linux %s.\n' "$target" "$arch"
 release="https://github.com/$repo/releases/download/$target"
 asset="egressguard-linux-$arch"
 download "$release/SHA256SUMS" "$work/SHA256SUMS"
-for name in "$asset" "$unit" install.sh; do
+download_asset() {
+    local name=$1 expected
     expected=$(awk -v name="$name" '$2==name { print $1 }' "$work/SHA256SUMS")
     [[ $expected =~ ^[a-fA-F0-9]{64}$ ]] || die "Invalid or missing checksum for $name."
     download "$release/$name" "$work/$name"
     (cd "$work" && printf '%s  %s\n' "$expected" "$name" | sha256sum -c -)
-done
+}
+
+download_asset "$asset"
+download_asset install.sh
 chmod 0755 "$work/$asset"
 [[ $("$work/$asset" --version) == "$target" ]] || die 'Binary version does not match the release.'
+
+# Older releases ship a separately verified unit and lack the extraction command.
+if awk -v name="$unit" '$2==name { found=1 } END { exit !found }' "$work/SHA256SUMS"; then
+    download_asset "$unit"
+else
+    "$work/$asset" service-unit "$mode" > "$work/$unit" || die "Could not extract the $mode service unit."
+    [[ -s $work/$unit ]] || die "The embedded $mode service unit is empty."
+fi
 
 public=0
 if [[ $action == install ]]; then
@@ -294,16 +447,7 @@ if [[ $action == install ]]; then
         printf 'EGRESSGUARD_LISTEN=%s\nEGRESSGUARD_TLS_CERT=%s\nEGRESSGUARD_TLS_KEY=%s\n' \
             "$listen" "$cert" "$key_file" > "$work/service.env"
     else
-        central_url=${EGRESSGUARD_CENTRAL_URL:-}
-        node_key=${EGRESSGUARD_NODE_KEY:-}
-        poll=${EGRESSGUARD_POLL:-30s}
-        if [[ -z $central_url ]]; then read -r -p 'Central HTTPS URL: ' central_url || die 'Missing central URL.'; fi
-        if [[ -z $node_key ]]; then read -rs -p 'Node API key: ' node_key || die 'Missing node key.'; printf '\n'; fi
-        [[ $central_url == https://* && ! $central_url =~ [[:space:]\"\'\\] ]] || die 'Enter a central HTTPS URL without spaces or quotes.'
-        [[ $node_key =~ ^[a-fA-F0-9]{64}$ ]] || die 'Invalid node key.'
-        [[ $poll =~ ^[0-9]+[smh]$ ]] || die 'Use a polling interval such as 30s or 2m.'
-        printf 'EGRESSGUARD_CENTRAL_URL=%s\nEGRESSGUARD_NODE_KEY=%s\nEGRESSGUARD_POLL=%s\n' \
-            "$central_url" "$node_key" "$poll" > "$work/service.env"
+        write_node_settings "$work/service.env"
     fi
     install -d -m 0700 "$config_dir"
     install -d -m 0755 "$(dirname "$manager")"
@@ -357,3 +501,4 @@ if [[ $action == install && $mode == central ]]; then
     fi
     printf 'Generate a dashboard sign-in code with: sudo egressguard login\n'
 fi
+}

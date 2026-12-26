@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +33,7 @@ func TestEffectiveAddressesRetainIndependentSources(t *testing.T) {
 			t.Fatal(err)
 		}
 		id, _ := result.LastInsertId()
-		if _, err = c.db.Exec("INSERT INTO domain_ips VALUES(?,?)", id, "192.0.2.1"); err != nil {
+		if err := c.tx(func(tx *sql.Tx) error { return saveResolvedTargets(tx, id, []string{"192.0.2.1", "192.0.2.1"}) }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,14 +45,18 @@ func TestEffectiveAddressesRetainIndependentSources(t *testing.T) {
 		}
 	}
 	assertCount(1)
-	if _, err := c.db.Exec("DELETE FROM domains WHERE name='a.example'"); err != nil {
+	targets, err := c.addresses()
+	if err != nil || len(targets) != 1 || targets[0].Source != "a.example, b.example" {
+		t.Fatalf("shared address = %v, %v", targets, err)
+	}
+	if err := c.removeDomain("a.example"); err != nil {
 		t.Fatal(err)
 	}
 	assertCount(1)
 	if err := c.setIP("add-ip", "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.db.Exec("DELETE FROM domains WHERE name='b.example'"); err != nil {
+	if err := c.removeDomain("b.example"); err != nil {
 		t.Fatal(err)
 	}
 	assertCount(1)

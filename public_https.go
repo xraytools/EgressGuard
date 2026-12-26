@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"embed"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -32,9 +31,6 @@ const (
 	minimumCertbotMinor   = 4
 	managedCertbotVersion = "5.12.1"
 )
-
-//go:embed deploy/egressguard-https-renew.service deploy/egressguard-https-renew.timer
-var httpsUnits embed.FS
 
 var certbotVersionPattern = regexp.MustCompile(`\bcertbot\s+([0-9]+)\.([0-9]+)`)
 
@@ -258,7 +254,7 @@ func (p dashboardAccess) certbotDirectories() []string {
 
 func (p dashboardAccess) configureRenewal(ctx context.Context) error {
 	for _, name := range []string{httpsRenewService, httpsRenewTimer} {
-		content, err := httpsUnits.ReadFile("deploy/" + name)
+		content, err := serviceUnits.ReadFile("deploy/" + name)
 		if err != nil {
 			return err
 		}
