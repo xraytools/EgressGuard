@@ -9,3 +9,11 @@ Run this command on your Linux server. The installer prompts you to choose centr
 ```bash
 egressguard_installer=$(curl -fsSL https://github.com/xraytools/EgressGuard/releases/latest/download/install.sh) && test -n "$egressguard_installer" && sudo bash -c "$egressguard_installer" -- install --repo xraytools/EgressGuard
 ```
+
+## Run
+
+Open the interactive menu on your server.
+
+```bash
+egressguard
+```

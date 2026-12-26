@@ -26,15 +26,19 @@ Use Node.js 20 or newer to rebuild the stylesheet. The Go build embeds the gener
 | Command | Description |
 | --- | --- |
 | `sudo bash install.sh install --repo xraytools/EgressGuard` | Install central or node mode. |
+| `sudo egressguard enable-http` | Make an existing loopback dashboard reachable on the server IP without TLS. |
 | `sudo egressguard enable-https` | Obtain a public IP certificate, enable HTTPS and schedule renewal on central. |
+| `egressguard` | Open the interactive menu for dashboard, service, firewall and maintenance commands. |
 | `sudo egressguard login` | Print the automatically generated IP-based URL and a one-time code. |
 | `sudo egressguard logout` | Revoke the active session and pending code. |
 | `sudo egressguard update` | Install the latest stable release. |
 | `sudo egressguard uninstall` | Remove the managed service and archive its configuration and data. |
 | `sudo nft list table inet egressguard` | Inspect the active blocklist rules. |
 
-- **Direct access.** Fresh central installs attempt public HTTPS automatically. Pass `--local` for loopback-only setup. If HTTPS setup fails, the local central installation stays intact. On an existing central server, run `sudo egressguard enable-https`. The command detects the public IP and uses Certbot 5.4+ or installs an isolated copy with Python 3.11+. On Debian-based systems it can install `python3-venv` if needed. TCP 80 must accept ACME validation, and TCP 8787 must be reachable from your browser. If a web server already owns port 80, use `--webroot /absolute/path` for the HTTP site serving that IP. Use `--ip` if the server is behind NAT. The installer leaves existing firewall and provider rules alone.
-- **Dashboard.** Run the login command on the central server, open the printed URL and enter the code. No dashboard URL setting is required. Local mode listens on `127.0.0.1:8787` by default. Listening on a non-loopback address requires TLS. Codes expire after five minutes, five failed attempts or one use. One session is allowed for up to eight hours, with a 30-minute idle timeout. The Nodes table shows the central server’s local firewall status and last successful apply time.
+- **Direct access.** Fresh central installs serve the dashboard over HTTP on port 8787. To switch an existing loopback installation, run `sudo egressguard enable-http`. Pass `--local` for loopback-only setup. TCP 8787 must be reachable from your browser. HTTP leaves dashboard traffic unencrypted, so restrict access to a trusted network or your IP.
+- **Optional HTTPS.** Use `--public` on a fresh install or `sudo egressguard enable-https` on an existing central server. Certificate validation needs public TCP 80. Use `--webroot /absolute/path` if a web server already owns that port, or `--ip` if behind NAT. Remote nodes use the HTTPS API.
+- **Terminal menu.** Enter a number to choose an option. Use `0` to go back or exit from the main menu. Direct commands remain available for scripts. Set `NO_COLOR=1` for a color-free menu.
+- **Dashboard.** Run the login command on the central server, open the printed URL and enter the code. No dashboard URL setting is required. Local mode listens on `127.0.0.1:8787` by default. Codes expire after five minutes, five failed attempts or one use. One session is allowed for up to eight hours, with a 30-minute idle timeout. The Nodes table shows the central server’s local firewall status and last successful apply time.
 - **Nodes.** Create a separate key for each node in the dashboard and enter it with the central HTTPS URL. After rotating a key, update the node environment and restart the agent.
 - **Maintenance.** Back up central SQLite data with SQLite’s backup facility. Managed updates preserve settings and roll back if startup fails. Pass `--version` with a release tag to select a specific version. Keep another way to reach the host before changing the blocklist. Uninstall prints the backup paths and keeps existing update backups. Add `--yes` for unattended removal.
 - **Manual setup.** Use the matching systemd unit and environment example in `deploy`. Set `/etc/egressguard` to mode `0700` and environment files to `0600`.
